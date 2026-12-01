@@ -122,6 +122,36 @@ test('Java if statements and both forms of switch use distinct structures', () =
 	}
 });
 
+test('Java else-if chains share one structure and preserve nested if statements', () => {
+	const nested = 'if (inner) { tick(); } else { stop(); }';
+	const cases = [
+		['if (first) { tick(); }', [], []],
+		['if (first) { tick(); } else { stop(); }', ['{ stop(); }'], []],
+		['if (first) { tick(); } else if (second) { stop(); } else if (third) { reset(); }',
+			['if (second)', 'if (third)'], []],
+		[`if (first) { ${nested} } else if (second) { stop(); } else if (third) { reset(); } else { finish(); }`,
+			['if (second)', 'if (third)', '{ finish(); }'], [nested]],
+		[`if (first) { tick(); } else { ${nested} }`, [`{ ${nested} }`], [nested]],
+	];
+	for (const [chain, branches, nestedStatements] of cases) {
+		const source = `// 日本語 😀\nclass Example { void run() { ${chain} } }`;
+		const tree = parser.parse(source);
+		try {
+			const result = analyzeJava(source, tree.rootNode);
+			assert.equal(result.success, true);
+			const structures = createCommonAnalysis({ ...result.commonAnalysis, version: 1 }).structures
+				.filter(item => item.kind === 'branch');
+			assert.deepEqual(structures.map(item => source.slice(item.from, item.to)), [chain, ...nestedStatements]);
+			assert.deepEqual(structures[0].branches, branches.map(text => source.indexOf(text)));
+			for (const structure of structures.slice(1)) {
+				assert.deepEqual(structure.branches, [source.indexOf('{ stop(); }')]);
+			}
+		} finally {
+			tree.delete();
+		}
+	}
+});
+
 test('Java while and do-while statements use loop2 structures', () => {
 	const source = 'class Example { void run() { for (;;) {} while (ready) { tick(); } do { tick(); } while (ready); } }';
 	const tree = parser.parse(source);

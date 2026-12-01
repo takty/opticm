@@ -13,6 +13,10 @@ class Greeter {
 				name = "guest";
 			} else if (!isName(name)) {
 				throw new Error("Names must start with a capital letter.");
+			} else if (mood === "happy") {
+				showMessage("Welcome!");
+			} else {
+				showMessage("Hello, " + name);
 			}
 			const message = makeGreeting(this.prefix, name, mood);
 			let remaining = 2;
@@ -90,6 +94,10 @@ class Greeter implements Greeting {
 		while (remaining > 0) {
 			if (name != null && !name.isEmpty()) {
 				showMessage(message);
+			} else if (name == null) {
+				showMessage("Hello, guest");
+			} else if (mood == Mood.HAPPY) {
+				showMessage("Welcome!");
 			} else {
 				showMessage("Hello, guest");
 			}

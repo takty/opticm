@@ -2,7 +2,7 @@
  * Convert Java parser nodes into syntax, structure, declaration, and reference ranges.
  *
  * @author Takuto Yanagida
- * @version 2026-11-28
+ * @version 2026-12-01
  */
 
 import { buildCommonAnalysis } from './common-analysis.js';
@@ -295,10 +295,7 @@ function addStructure(context, node) {
 			addStructureRange(context, node, 'function');
 		}
 	} else if (node.type === 'if_statement') {
-		const alternative = node.childForFieldName('alternative');
-		const branchOffset = alternative ? toOffset(alternative.startIndex) : undefined;
-		const branches = branchOffset === undefined ? [] : [branchOffset];
-		addStructureRange(context, node, 'branch', branches);
+		addIfStructure(context, node);
 	} else if (SWITCH_NODES.has(node.type)) {
 		addStructureRange(context, node, 'branch2');
 	} else if (LOOP_NODES.has(node.type)) {
@@ -311,6 +308,25 @@ function addStructure(context, node) {
 			.map(child => toOffset(child.startIndex));
 		addStructureRange(context, node, 'exception', branches);
 	}
+}
+
+function addIfStructure(context, node) {
+	const parent = node.parent;
+	// An else-if belongs to the structure rooted at the first if.
+	if (parent?.type === 'if_statement' &&
+		parent.childForFieldName('alternative')?.startIndex === node.startIndex) {
+		return;
+	}
+
+	const branches = [];
+	let alternative = node.childForFieldName('alternative');
+	while (alternative) {
+		branches.push(context.toOffset(alternative.startIndex));
+		if (alternative.type !== 'if_statement') break;
+
+		alternative = alternative.childForFieldName('alternative');
+	}
+	addStructureRange(context, node, 'branch', branches);
 }
 
 function addLeafSyntax(context, node) {

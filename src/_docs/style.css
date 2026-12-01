@@ -10,10 +10,14 @@ body {
 }
 
 .container {
-	height  : 480px;
 	border  : 1px solid #ccc;
-	resize  : vertical;
 	overflow: hidden;
+}
+
+#editor .opticm,
+#editor .cm-editor {
+	height    : auto;
+	max-height: none;
 }
 
 button {
