@@ -115,7 +115,59 @@ test('Java if statements and both forms of switch use distinct structures', () =
 		assert.deepEqual(structures.map(item => [item.kind, source.slice(item.from, item.to)]), [
 			['branch', conditional],
 			['branch2', statement],
-			['branch2', expression],
+			['branch2', `int result = ${expression}`],
+		]);
+	} finally {
+		tree.delete();
+	}
+});
+
+test('Java switch expressions align with their containing declaration or statement', () => {
+	const expression = 'switch (mood) {\n\tcase HAPPY -> 1;\n\tdefault -> 0;\n}';
+	const cases = [
+		[`char punctuation = ${expression};`, 'char punctuation'],
+		[`final int value = (${expression});`, 'final int value'],
+		[`value = ${expression};`, 'value ='],
+		[`return ${expression};`, 'return'],
+		[`show(${expression});`, 'show('],
+		['switch (mood) { default: break; }', 'switch'],
+		['if (ready) switch (mood) { default: break; }', 'switch'],
+	];
+	for (const [statement, start] of cases) {
+		const source = `// 日本語 😀\nclass Example { int run() {\n\t${statement}\n} }`;
+		const tree = parser.parse(source);
+		try {
+			const result = analyzeJava(source, tree.rootNode);
+			assert.equal(result.success, true);
+			const structures = result.commonAnalysis.structures.filter(item => item.kind === 'branch2');
+			assert.equal(structures.length, 1);
+			assert.equal(structures[0].from, source.indexOf(start));
+			assert.equal(structures[0].to, source.indexOf('}', source.indexOf('switch')) + 1);
+		} finally {
+			tree.delete();
+		}
+	}
+});
+
+test('Java switch structure alignment stays inside lambda and switch rule boundaries', () => {
+	const inner = 'switch (other) { default -> 1; }';
+	const source = `class Example {
+	int field = switch (mood) { default -> 0; };
+	void run() {
+		var action = () -> ${inner};
+		int value = switch (mood) { default -> ${inner}; };
+	}
+}`;
+	const tree = parser.parse(source);
+	try {
+		const result = analyzeJava(source, tree.rootNode);
+		assert.equal(result.success, true);
+		const structures = result.commonAnalysis.structures.filter(item => item.kind === 'branch2');
+		assert.deepEqual(structures.map(item => item.from), [
+			source.indexOf('int field'),
+			source.indexOf(inner),
+			source.indexOf('int value'),
+			source.lastIndexOf(inner),
 		]);
 	} finally {
 		tree.delete();

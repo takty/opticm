@@ -297,7 +297,10 @@ function addStructure(context, node) {
 	} else if (node.type === 'if_statement') {
 		addIfStructure(context, node);
 	} else if (SWITCH_NODES.has(node.type)) {
-		addStructureRange(context, node, 'branch2');
+		addStructureRange(context, {
+			startIndex: switchStructureStart(node).startIndex,
+			endIndex  : node.endIndex,
+		}, 'branch2');
 	} else if (LOOP_NODES.has(node.type)) {
 		addStructureRange(context, node, 'loop');
 	} else if (LOOP2_NODES.has(node.type)) {
@@ -308,6 +311,23 @@ function addStructure(context, node) {
 			.map(child => toOffset(child.startIndex));
 		addStructureRange(context, node, 'exception', branches);
 	}
+}
+
+function switchStructureStart(node) {
+	if (node.type !== 'switch_expression') return node;
+
+	// Align an embedded switch with its declaration or containing statement.
+	for (let parent = node.parent; parent; parent = parent.parent) {
+		if (parent.type === 'local_variable_declaration' || parent.type === 'field_declaration' ||
+			['expression_statement', 'return_statement', 'throw_statement', 'yield_statement'].includes(parent.type)) {
+			return parent;
+		}
+		if (parent.type === 'block' || parent.type === 'lambda_expression' ||
+			parent.type.startsWith('switch_') || parent.type.endsWith('_declaration') || parent.type.endsWith('_statement')) {
+			break;
+		}
+	}
+	return node;
 }
 
 function addIfStructure(context, node) {
