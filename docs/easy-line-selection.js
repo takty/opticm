@@ -317,11 +317,11 @@ var gutterHoverMarker = new class extends GutterMarker {
 }();
 var hoveredGutterLine = StateField.define({
   create: () => null,
-  update(line, transaction) {
-    for (const effect of transaction.effects) {
-      if (effect.is(setHoveredGutterLine)) return effect.value;
+  update(line, trans) {
+    for (const e of trans.effects) {
+      if (e.is(setHoveredGutterLine)) return e.value;
     }
-    return transaction.docChanged ? null : line;
+    return trans.docChanged ? null : line;
   },
   provide: (field) => gutterLineClass.compute([field, "doc"], (state) => {
     const line = state.field(field);
@@ -330,16 +330,16 @@ var hoveredGutterLine = StateField.define({
 });
 var lineSelectionMode = StateField.define({
   create: () => false,
-  update(value, transaction) {
-    if (transaction.docChanged || transaction.isUserEvent("load") || transaction.selection && transaction.state.selection.main.empty) {
-      value = false;
+  update(val, trans) {
+    if (trans.docChanged || trans.isUserEvent("load") || trans.selection && trans.state.selection.main.empty) {
+      val = false;
     }
-    for (const effect of transaction.effects) {
-      if (effect.is(setEasyLineSelectionMode)) {
-        value = !!effect.value;
+    for (const e of trans.effects) {
+      if (e.is(setEasyLineSelectionMode)) {
+        val = !!e.value;
       }
     }
-    return value;
+    return val;
   },
   provide: (field) => EditorView2.editorAttributes.from(field, (enabled) => enabled ? { class: "line-selection-mode" } : {})
 });
@@ -387,7 +387,7 @@ var gutterSelection = ViewPlugin2.fromClass(class {
     }
   }
   update(update) {
-    if (update.docChanged || update.transactions.some((transaction) => transaction.isUserEvent("load"))) {
+    if (update.docChanged || update.transactions.some((trans) => trans.isUserEvent("load"))) {
       this.anchor = null;
       this.down = null;
     } else if (update.selectionSet && update.state.selection.main.empty) {

@@ -299,18 +299,18 @@ async function requestAnalysis(context) {
 }
 
 function handleUpdate(context, before, transactions) {
-	const transaction = transactions.at(-1);
-	if (!transaction) return;
+	const trans = transactions.at(-1);
+	if (!trans) return;
 
-	const changed = transaction.docChanged || transaction.isUserEvent('load');
-	const { doc, selection } = transaction.state;
+	const changed = trans.docChanged || trans.isUserEvent('load');
+	const { doc, selection } = trans.state;
 
 	if (changed) {
 		context.version++;
 		context.analysis = null;
 		scheduleAnalysis(context);
 		if (!context.loading) {
-			emit(context, 'change', { origin: 'edit', source: changeSource(transaction), version: context.version, text: doc.toString() });
+			emit(context, 'change', { origin: 'edit', source: changeSource(trans), version: context.version, text: doc.toString() });
 		}
 	}
 	if (changed && !context.loading) {
@@ -577,14 +577,14 @@ function createHighlightAPI(context) {
 	};
 }
 
-function changeSource(transaction) {
+function changeSource(trans) {
 	for (const event of ['api', 'undo', 'redo']) {
-		if (transaction.isUserEvent(event)) return event;
+		if (trans.isUserEvent(event)) return event;
 	}
-	if (transaction.isUserEvent('format')) return 'format';
-	if (transaction.isUserEvent('input.paste')) return 'paste';
-	if (transaction.isUserEvent('delete.cut')) return 'cut';
-	if (transaction.isUserEvent('input.complete')) return 'complete';
-	if (transaction.isUserEvent('input')) return '+input';
-	if (transaction.isUserEvent('delete')) return '+delete';
+	if (trans.isUserEvent('format')) return 'format';
+	if (trans.isUserEvent('input.paste')) return 'paste';
+	if (trans.isUserEvent('delete.cut')) return 'cut';
+	if (trans.isUserEvent('input.complete')) return 'complete';
+	if (trans.isUserEvent('input')) return '+input';
+	if (trans.isUserEvent('delete')) return '+delete';
 }

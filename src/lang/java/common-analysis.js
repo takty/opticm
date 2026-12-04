@@ -5,10 +5,10 @@
  * @version 2026-11-28
  */
 
-export function buildCommonAnalysis(sourceLength, complete, ranges, sectionStarts, lineStarts) {
+export function buildCommonAnalysis(srcLen, complete, ranges, sectionStarts, lineStarts) {
 	const { structures, declarations, syntax, references } = ranges;
 	return {
-		sourceLength,
+		sourceLength: srcLen,
 		complete,
 		structures,
 		declarations,

@@ -45,9 +45,9 @@ function normalizedBands(view, markers) {
 	for (let index = 0; index < bands.length; index++) {
 		const band = bands[index];
 		if (band.height <= view.defaultLineHeight * 1.5) continue;
-		const previous = bands[index - 1];
+		const prev = bands[index - 1];
 		const next = bands[index + 1];
-		if (previous) band.normalizedTop = previous.normalizedBottom;
+		if (prev) band.normalizedTop    = prev.normalizedBottom;
 		if (next) band.normalizedBottom = next.normalizedTop;
 	}
 	return bands;

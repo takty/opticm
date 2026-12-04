@@ -307,23 +307,23 @@ var style_default = "/**\r\n * Function-relative line numbers and section backgr
 var setSectionStarts = StateEffect.define();
 var sectionNumberState = StateField.define({
   create: () => [],
-  update(value, transaction) {
-    if (transaction.docChanged || transaction.isUserEvent("load")) value = [];
-    for (const effect of transaction.effects) {
-      if (!effect.is(setSectionStarts)) continue;
-      const starts = effect.value;
+  update(val, trans) {
+    if (trans.docChanged || trans.isUserEvent("load")) val = [];
+    for (const e of trans.effects) {
+      if (!e.is(setSectionStarts)) continue;
+      const starts = e.value;
       if (!Array.isArray(starts)) {
         throw new TypeError("Section starts must be an array");
       }
       for (let index = 0; index < starts.length; index++) {
         const line = starts[index];
-        if (!Number.isInteger(line) || line < 0 || line >= transaction.state.doc.lines || index > 0 && line < starts[index - 1]) {
+        if (!Number.isInteger(line) || line < 0 || line >= trans.state.doc.lines || index > 0 && line < starts[index - 1]) {
           throw new RangeError("Section starts must be ordered zero-based document lines");
         }
       }
-      value = starts.slice();
+      val = starts.slice();
     }
-    return value;
+    return val;
   }
 });
 function getSectionLineNumber(state, line) {

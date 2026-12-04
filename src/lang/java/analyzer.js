@@ -209,12 +209,12 @@ function addSyntax(context, node, kind) {
 	if (from !== undefined && to !== undefined) syntaxHighlights.push({ from, to, kind });
 }
 
-function addStructureRange(context, node, kind, branches = []) {
+function addStructureRange(context, node, kind, bras = []) {
 	const { toOffset, structures } = context;
 	const from = toOffset(node.startIndex), to = toOffset(node.endIndex);
 	if (from === undefined || to === undefined || to <= from) return;
 
-	structures.push({ kind, from, to, branches: branches.filter(Number.isInteger) });
+	structures.push({ kind, from, to, branches: bras.filter(Number.isInteger) });
 }
 
 function addVariableDeclaration(context, node) {
@@ -306,10 +306,10 @@ function addStructure(context, node) {
 	} else if (LOOP2_NODES.has(node.type)) {
 		addStructureRange(context, node, 'loop2');
 	} else if (node.type === 'try_statement' || node.type === 'try_with_resources_statement') {
-		const branches = node.namedChildren
+		const bras = node.namedChildren
 			.filter(child => child.type === 'catch_clause' || child.type === 'finally_clause')
 			.map(child => toOffset(child.startIndex));
-		addStructureRange(context, node, 'exception', branches);
+		addStructureRange(context, node, 'exception', bras);
 	}
 }
 
@@ -338,15 +338,15 @@ function addIfStructure(context, node) {
 		return;
 	}
 
-	const branches = [];
+	const bras = [];
 	let alternative = node.childForFieldName('alternative');
 	while (alternative) {
-		branches.push(context.toOffset(alternative.startIndex));
+		bras.push(context.toOffset(alternative.startIndex));
 		if (alternative.type !== 'if_statement') break;
 
 		alternative = alternative.childForFieldName('alternative');
 	}
-	addStructureRange(context, node, 'branch', branches);
+	addStructureRange(context, node, 'branch', bras);
 }
 
 function addLeafSyntax(context, node) {
@@ -388,7 +388,7 @@ function addIdentifier(context, node) {
 	}
 }
 
-function createJavaResult(context, sourceLength, success) {
+function createJavaResult(context, srcLen, success) {
 	const { syntaxHighlights, sectionStarts, structures, declarations, references, lineStarts } = context;
 	syntaxHighlights.sort((a, b) => a.from - b.from || a.to - b.to);
 	const sortedSectionStarts = [...sectionStarts].sort((a, b) => a - b);
@@ -397,7 +397,7 @@ function createJavaResult(context, sourceLength, success) {
 		success,
 		syntaxHighlights,
 		sectionStarts : sortedSectionStarts,
-		commonAnalysis: buildCommonAnalysis(sourceLength, success, ranges, sortedSectionStarts, lineStarts),
+		commonAnalysis: buildCommonAnalysis(srcLen, success, ranges, sortedSectionStarts, lineStarts),
 	};
 }
 

@@ -317,21 +317,21 @@ var gutterHighlight = new class extends GutterMarker {
 }();
 var highlightedLines = StateField.define({
   create: () => ({ lines: [], decorations: Decoration.none, gutterMarkers: RangeSet.empty }),
-  update(value, transaction) {
-    let lines = value.lines;
-    for (const effect of transaction.effects) {
-      if (!effect.is(setHighlightedLines)) continue;
-      if (!Array.isArray(effect.value)) {
+  update(val, trans) {
+    let lines = val.lines;
+    for (const e of trans.effects) {
+      if (!e.is(setHighlightedLines)) continue;
+      if (!Array.isArray(e.value)) {
         throw new TypeError("Highlighted lines must be an array");
       }
-      lines = [...new Set(effect.value)];
+      lines = [...new Set(e.value)];
       if (lines.some((line) => !Number.isSafeInteger(line) || line < 0)) {
         throw new RangeError("Highlighted lines must be zero-based line indices");
       }
       lines.sort((a, b) => a - b);
     }
-    if (lines === value.lines && (!lines.length || !transaction.docChanged)) return value;
-    const doc = transaction.newDoc;
+    if (lines === val.lines && (!lines.length || !trans.docChanged)) return val;
+    const doc = trans.newDoc;
     const ranges = [];
     const markers = [];
     for (const line of lines) {

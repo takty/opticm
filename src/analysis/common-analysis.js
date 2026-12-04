@@ -2,14 +2,14 @@
  * Validate shared analysis snapshots and maintain their state across document edits.
  *
  * @author Takuto Yanagida
- * @version 2026-11-28
+ * @version 2026-12-05
  */
 
 import { StateEffect, StateField } from '@codemirror/state';
 
-const structureKinds = new Set(['function', 'class', 'branch', 'branch2', 'loop', 'loop2', 'exception']);
-const declarationMutabilities = new Set(['mutable', 'immutable', 'unknown']);
-const declarationScopes = new Set(['function', 'lexical', 'member', 'parameter', 'unknown']);
+const structKinds = new Set(['function', 'class', 'branch', 'branch2', 'loop', 'loop2', 'exception']);
+const declMuts    = new Set(['mutable', 'immutable', 'unknown']);
+const declScopes  = new Set(['function', 'lexical', 'member', 'parameter', 'unknown']);
 const syntaxKinds = new Set([
 	'comment',
 	'keyword',
@@ -30,23 +30,22 @@ const syntaxKinds = new Set([
 	'local-reference',
 	'variable-reference',
 ]);
-const referenceRoles = new Set(['definition', 'reference']);
+const refRoles = new Set(['definition', 'reference']);
 
 export function referencesFromSyntax(syntax) {
-	const references = new Map();
+	const ref = new Map();
 	for (const { from, to, kind } of syntax) {
 		const role = kind === 'definition' ? 'definition'
-			: ['local-reference', 'variable-reference'].includes(kind) ? 'reference'
-				: null;
+			: ['local-reference', 'variable-reference'].includes(kind) ? 'reference' : null;
 		if (!role) continue;
 
-		const key      = `${role}:${from}:${to}`;
-		const scope    = kind === 'local-reference' ? 'local' : 'unknown';
-		const previous = references.get(key);
+		const key   = `${role}:${from}:${to}`;
+		const scope = kind === 'local-reference' ? 'local' : 'unknown';
+		const pref  = ref.get(key);
 
-		if (!previous || scope === 'local') references.set(key, { from, to, role, scope });
+		if (!pref || scope === 'local') ref.set(key, { from, to, role, scope });
 	}
-	return [...references.values()];
+	return [...ref.values()];
 }
 
 export function createCommonAnalysis(data) {
@@ -55,20 +54,20 @@ export function createCommonAnalysis(data) {
 		typeof data.complete !== 'boolean') {
 		throw new TypeError('Invalid common analysis metadata');
 	}
-	const structures = copyRanges(data.structures, data.sourceLength, 'structure', item => {
-		if (!structureKinds.has(item.kind)) {
+	const sts = copyRanges(data.structures, data.sourceLength, 'structure', item => {
+		if (!structKinds.has(item.kind)) {
 			throw new TypeError('Invalid structure kind');
 		}
-		const branches = item.branches ?? [];
-		if (!Array.isArray(branches) || branches.some(position =>
+		const bras = item.branches ?? [];
+		if (!Array.isArray(bras) || bras.some(position =>
 			!Number.isInteger(position) || position < item.from || position > item.to)) {
 			throw new RangeError('Invalid structure branches');
 		}
-		return { kind: item.kind, branches: Object.freeze(branches.slice()) };
+		return { kind: item.kind, branches: Object.freeze(bras.slice()) };
 	});
-	const declarations = copyRanges(data.declarations, data.sourceLength, 'declaration', item => {
-		if (item.kind !== 'variable' || !declarationMutabilities.has(item.mutability) ||
-			!declarationScopes.has(item.scope)) {
+	const decls = copyRanges(data.declarations, data.sourceLength, 'declaration', item => {
+		if (item.kind !== 'variable' || !declMuts.has(item.mutability) ||
+			!declScopes.has(item.scope)) {
 			throw new TypeError('Invalid declaration classification');
 		}
 		return { kind: item.kind, mutability: item.mutability, scope: item.scope };
@@ -79,18 +78,18 @@ export function createCommonAnalysis(data) {
 		}
 		return { kind: item.kind };
 	});
-	const references = copyRanges(data.references, data.sourceLength, 'reference', item => {
-		if (!referenceRoles.has(item.role) || !['local', 'unknown'].includes(item.scope)) {
+	const refs = copyRanges(data.references, data.sourceLength, 'reference', item => {
+		if (!refRoles.has(item.role) || !['local', 'unknown'].includes(item.scope)) {
 			throw new TypeError('Invalid reference classification');
 		}
 		return { role: item.role, scope: item.scope };
 	});
-	const sections = copyPositions(data.sections, data.sourceLength);
-	for (const ranges of [structures, declarations, syntax, references, sections]) {
-		for (const range of ranges) {
-			Object.freeze(range);
+	const sects = copyPositions(data.sections, data.sourceLength);
+	for (const rs of [sts, decls, syntax, refs, sects]) {
+		for (const r of rs) {
+			Object.freeze(r);
 		}
-		Object.freeze(ranges);
+		Object.freeze(rs);
 	}
 	return Object.freeze({
 		version       : data.version,
@@ -98,38 +97,38 @@ export function createCommonAnalysis(data) {
 		complete      : data.complete,
 		syntaxComplete: data.syntaxComplete !== false,
 		stale         : data.stale === true,
-		structures,
-		declarations,
+		structures    : sts,
+		declarations  : decls,
 		syntax,
-		references,
-		sections,
+		references    : refs,
+		sections      : sects,
 	});
 }
 
-function copyRanges(items, sourceLength, label, copyClassification) {
+function copyRanges(items, srcLen, label, copyClassification) {
 	if (!Array.isArray(items)) {
 		throw new TypeError(`Common analysis ${label}s must be an array`);
 	}
 	return items.map(item => {
 		if (!item || !Number.isInteger(item.from) || !Number.isInteger(item.to) ||
-			item.from < 0 || item.from >= item.to || item.to > sourceLength) {
+			item.from < 0 || item.from >= item.to || item.to > srcLen) {
 			throw new RangeError(`Invalid common analysis ${label} range`);
 		}
 		return { from: item.from, to: item.to, ...copyClassification(item) };
 	});
 }
 
-function copyPositions(items, sourceLength) {
+function copyPositions(items, srcLen) {
 	if (!Array.isArray(items)) {
 		throw new TypeError('Common analysis sections must be an array');
 	}
-	let previous = -1;
+	let prev = -1;
 	return items.map(item => {
 		if (!item || item.kind !== 'function' || !Number.isInteger(item.from) ||
-			item.from < 0 || item.from >= sourceLength || item.from < previous) {
+			item.from < 0 || item.from >= srcLen || item.from < prev) {
 			throw new RangeError('Invalid common analysis section');
 		}
-		previous = item.from;
+		prev = item.from;
 		return { kind: item.kind, from: item.from };
 	});
 }
@@ -138,47 +137,47 @@ export const setCommonAnalysis = StateEffect.define();
 
 export const commonAnalysisState = StateField.define({
 	create: () => null,
-	update(value, transaction) {
-		if (transaction.isUserEvent('load')) value = null;
-		else if (transaction.docChanged && value) value = mapAnalysis(value, transaction);
-		for (const effect of transaction.effects) {
-			if (!effect.is(setCommonAnalysis)) continue;
-			if (effect.value === null) {
-				value = null;
+	update(val, trans) {
+		if (trans.isUserEvent('load')) val = null;
+		else if (trans.docChanged && val) val = mapAnalysis(val, trans);
+		for (const e of trans.effects) {
+			if (!e.is(setCommonAnalysis)) continue;
+			if (e.value === null) {
+				val = null;
 				continue;
 			}
-			const next = createCommonAnalysis(effect.value);
-			if (next.sourceLength !== transaction.newDoc.length) {
+			const next = createCommonAnalysis(e.value);
+			if (next.sourceLength !== trans.newDoc.length) {
 				throw new RangeError('Common analysis does not match the document length');
 			}
-			if (value && (next.version < value.version || (value.stale && next.version <= value.version))) {
+			if (val && (next.version < val.version || (val.stale && next.version <= val.version))) {
 				continue;
 			}
-			value = value ? reuseStructureRanges(value, next) : next;
+			val = val ? reuseStructureRanges(val, next) : next;
 		}
-		return value;
+		return val;
 	},
 });
 
-function reuseStructureRanges(previous, next) {
+function reuseStructureRanges(prev, next) {
 	const sameRanges = (before, after, sameDetails) => before.length === after.length &&
 		before.every((item, i) => {
 			const other = after[i];
 			return item.from === other.from && item.to === other.to && item.kind === other.kind && sameDetails(item, other);
 		});
-	const structures = sameRanges(previous.structures, next.structures, (a, b) =>
+	const sts = sameRanges(prev.structures, next.structures, (a, b) =>
 		a.branches.length === b.branches.length && a.branches.every((offset, i) => offset === b.branches[i]))
-		? previous.structures : next.structures;
-	const declarations = sameRanges(previous.declarations, next.declarations, (a, b) =>
+		? prev.structures : next.structures;
+	const decls = sameRanges(prev.declarations, next.declarations, (a, b) =>
 		a.mutability === b.mutability && a.scope === b.scope)
-		? previous.declarations : next.declarations;
-	if (structures === next.structures && declarations === next.declarations) return next;
-	return Object.freeze({ ...next, structures, declarations });
+		? prev.declarations : next.declarations;
+	if (sts === next.structures && decls === next.declarations) return next;
+	return Object.freeze({ ...next, structures: sts, declarations: decls });
 }
 
-function mapAnalysis(analysis, transaction) {
+function mapAnalysis(analysis, trans) {
 	const changes = [];
-	transaction.changes.iterChangedRanges((from, to) => {
+	trans.changes.iterChangedRanges((from, to) => {
 		changes.push({ from, to });
 	});
 	const mapRange = (range, retainOnEdit) => {
@@ -186,33 +185,33 @@ function mapAnalysis(analysis, transaction) {
 			? from <= range.from && to >= range.to
 			: from === to ? from >= range.from && from <= range.to : from < range.to && to > range.from);
 		if (affected) return null;
-		const from = transaction.changes.mapPos(range.from, 1);
-		const to   = transaction.changes.mapPos(range.to, -1);
+		const from = trans.changes.mapPos(range.from, 1);
+		const to   = trans.changes.mapPos(range.to, -1);
 		return from < to ? { ...range, from, to } : null;
 	};
 	const mapRanges = (ranges, retainOnEdit = false) =>
 		ranges.map(range => mapRange(range, retainOnEdit)).filter(Boolean);
-	const structures = mapRanges(analysis.structures, true).map(item => ({
+	const sts = mapRanges(analysis.structures, true).map(item => ({
 		...item,
-		branches: item.branches.map(position => transaction.changes.mapPos(position, 1))
+		branches: item.branches.map(position => trans.changes.mapPos(position, 1))
 			.filter(position => position >= item.from && position <= item.to),
 	}));
-	const declarations = mapRanges(analysis.declarations, true);
-	const syntax       = mapRanges(analysis.syntax);
-	const references   = mapRanges(analysis.references);
-	const sections     = analysis.sections.filter(item => !changes.some(({ from, to }) =>
+	const decls  = mapRanges(analysis.declarations, true);
+	const syntax = mapRanges(analysis.syntax);
+	const refs   = mapRanges(analysis.references);
+	const sects  = analysis.sections.filter(item => !changes.some(({ from, to }) =>
 		from <= item.from && to > item.from)).map(item => ({
 		...item,
-		from: transaction.changes.mapPos(item.from, 1),
-	})).filter(item => item.from < transaction.newDoc.length);
+		from: trans.changes.mapPos(item.from, 1),
+	})).filter(item => item.from < trans.newDoc.length);
 	return createCommonAnalysis({
 		...analysis,
-		sourceLength: transaction.newDoc.length,
-		stale: true,
-		structures,
-		declarations,
+		sourceLength: trans.newDoc.length,
+		stale       : true,
+		structures  : sts,
+		declarations: decls,
 		syntax,
-		references,
-		sections,
+		references  : refs,
+		sections    : sects,
 	});
 }

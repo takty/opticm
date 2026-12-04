@@ -54,7 +54,7 @@ function displayExtensions(codeLanguage, settings) {
 	];
 }
 
-export async function createViewer(container, { value = '', codeLanguage = 'javascript', javaAnalysis, signal, ...options } = {}) {
+export async function createViewer(container, { value: val = '', codeLanguage = 'javascript', javaAnalysis, signal, ...options } = {}) {
 	signal?.throwIfAborted();
 	const targetDocument = container?.ownerDocument;
 	const hostWindow = targetDocument?.defaultView;
@@ -65,7 +65,7 @@ export async function createViewer(container, { value = '', codeLanguage = 'java
 	if (codeLanguage !== null && !Object.hasOwn(LANGUAGES, codeLanguage)) {
 		throw new TypeError('codeLanguage must be javascript, java, or null');
 	}
-	if (typeof value !== 'string') throw new TypeError('Viewer source must be a string');
+	if (typeof val !== 'string') throw new TypeError('Viewer source must be a string');
 
 	let settings = { ...DEFAULT_SETTINGS, ...options };
 	const display     = new Compartment();
@@ -124,8 +124,8 @@ export async function createViewer(container, { value = '', codeLanguage = 'java
 		signal?.addEventListener('abort', onAbort, { once: true });
 		const languageExtensions = codeLanguage === null ? [] : LANGUAGES[codeLanguage];
 		view = new EditorView({
-			doc: value,
-			parent: root,
+			doc       : val,
+			parent    : root,
 			extensions: [
 				colorScheme.extension,
 				EditorState.readOnly.of(true),

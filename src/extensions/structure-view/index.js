@@ -23,11 +23,11 @@ export function structureViewOptions(options) {
 	return displayOptions.of(options);
 }
 
-function mapUnchangedStructure(items, transaction) {
-	const oldDoc = transaction.startState.doc, newDoc = transaction.newDoc;
+function mapUnchangedStructure(items, trans) {
+	const oldDoc   = trans.startState.doc, newDoc = trans.newDoc;
 	const affected = [];
 	let unsafeFrom = Infinity;
-	transaction.changes.iterChanges((from, to, newFrom, newTo) => {
+	trans.changes.iterChanges((from, to, newFrom, newTo) => {
 		const first            = oldDoc.lineAt(from).number - 1, last = oldDoc.lineAt(to).number - 1;
 		const removed          = oldDoc.sliceString(from, to), inserted = newDoc.sliceString(newFrom, newTo);
 		const changed          = removed + inserted;
@@ -38,7 +38,7 @@ function mapUnchangedStructure(items, transaction) {
 		const newlineInsertion = from === to && /^[ \t\n]*\n[ \t\n]*$/.test(inserted) &&
 			!(/\/\/|\b(?:return|throw|break|continue|yield)\s*$/.test(prefix) && suffix.trim()) &&
 			!(/[\w$]$/.test(prefix) && /^[\w$]/.test(suffix));
-		const indentation = transaction.isUserEvent('format') && /^[ \t]*$/.test(changed) &&
+		const indentation = trans.isUserEvent('format') && /^[ \t]*$/.test(changed) &&
 			/^[ \t]*$/.test(line.text.slice(0, to - line.from));
 		const layoutOnly = newlineInsertion || indentation;
 		affected.push({ first, last, from, to, layoutOnly });
@@ -61,7 +61,7 @@ function mapUnchangedStructure(items, transaction) {
 		return line.from + Math.max(0, Math.min(line.length, position.ch ?? 0));
 	};
 	const mapPosition = (position, assoc) => {
-		const mapped = transaction.changes.mapPos(offset(position), assoc);
+		const mapped = trans.changes.mapPos(offset(position), assoc);
 		const line   = newDoc.lineAt(mapped);
 		return { line: line.number - 1, ch: mapped - line.from };
 	};
@@ -87,18 +87,18 @@ function mapUnchangedStructure(items, transaction) {
 
 const structureField = StateField.define({
 	create: () => [],
-	update(value, transaction) {
-		if (transaction.isUserEvent('load')) {
-			value = [];
-		} else if (transaction.docChanged) {
-			value = transaction.state.facet(retainOnEditFacet) ? mapUnchangedStructure(value, transaction) : [];
+	update(val, trans) {
+		if (trans.isUserEvent('load')) {
+			val = [];
+		} else if (trans.docChanged) {
+			val = trans.state.facet(retainOnEditFacet) ? mapUnchangedStructure(val, trans) : [];
 		}
-		for (const effect of transaction.effects) {
-			if (effect.is(setStructure)) {
-				value = effect.value;
+		for (const e of trans.effects) {
+			if (e.is(setStructure)) {
+				val = e.value;
 			}
 		}
-		return value;
+		return val;
 	},
 });
 
@@ -195,8 +195,8 @@ const structurePlugin = ViewPlugin.fromClass(class {
 		const coords = createCoordinateMapper(view, { frame, left, lineStart });
 		const analysis    = view.state.field(commonAnalysisState, false);
 		const options     = view.state.facet(displayOptions);
-		const source      = analysis ? commonDecorations(analysis, doc, options, appearance) : view.state.field(structureField);
-		const decorations = measureDecorations(source, coords, appearance.resolveColor);
+		const src         = analysis ? commonDecorations(analysis, doc, options, appearance) : view.state.field(structureField);
+		const decorations = measureDecorations(src, coords, appearance.resolveColor);
 		return {
 			left      : left - root.left,
 			top       : frame.top - root.top,
@@ -367,8 +367,8 @@ function createCoordinateMapper(view, { frame, left, lineStart }) {
 	};
 }
 
-function measureDecorations(source, coords, resolveColor) {
-	return source.map(item => {
+function measureDecorations(src, coords, resolveColor) {
+	return src.map(item => {
 		const start = coords(item.from);
 		const end   = coords(item.to, -1);
 		const fill  = resolveColor(item.fill);

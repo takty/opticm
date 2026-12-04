@@ -85,15 +85,15 @@ function referenceKey({ from, to, role }) {
 	return `${from}:${to}:${role}`;
 }
 
-function updateSyntax(state, previous) {
+function updateSyntax(state, prev) {
 	const classifier = state.facet(syntaxClassifier);
 	const tree       = syntaxTree(state);
 	const analysis   = state.field(commonAnalysisState, false);
-	const interim    = previous?.tree === tree && previous.doc === state.doc && previous.classifier === classifier
-		? previous.interim
+	const interim    = prev?.tree === tree && prev.doc === state.doc && prev.classifier === classifier
+		? prev.interim
 		: { ...readLezer(state, tree, classifier), classifiesLocalReferences: !!classifier.collectInterimReferences };
-	if (previous?.interim === interim && previous.analysis === analysis) {
-		return previous;
+	if (prev?.interim === interim && prev.analysis === analysis) {
+		return prev;
 	}
 	return {
 		doc: state.doc,
@@ -107,5 +107,5 @@ function updateSyntax(state, previous) {
 
 export const syntaxAnalysisState = StateField.define({
 	create: state => updateSyntax(state, null),
-	update: (previous, transaction) => updateSyntax(transaction.state, previous),
+	update: (prev, trans) => updateSyntax(trans.state, prev),
 });

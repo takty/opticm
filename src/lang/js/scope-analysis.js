@@ -136,13 +136,13 @@ export function analyzeReferences(ast) {
 				visit(node.body, scope);
 				return;
 		}
-		for (const value of Object.values(node)) {
-			if (Array.isArray(value)) {
-				for (const child of value) {
+		for (const val of Object.values(node)) {
+			if (Array.isArray(val)) {
+				for (const child of val) {
 					if (child?.type) visit(child, scope);
 				}
-			} else if (value?.type) {
-				visit(value, scope);
+			} else if (val?.type) {
+				visit(val, scope);
 			}
 		}
 	}

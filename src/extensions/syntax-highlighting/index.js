@@ -90,54 +90,54 @@ function decorationsFor(ranges, doc, options) {
 
 const syntaxHighlights = StateField.define({
 	create: () => ({ decorations: Decoration.none, current: false, explicit: false, ranges: [] }),
-	update(value, transaction) {
-		if (transaction.isUserEvent('load')) {
-			value = { decorations: Decoration.none, current: false, explicit: false, ranges: [] };
-		} else if (transaction.docChanged) {
-			const retain = transaction.state.facet(sourceFacet)?.retainOnEdit;
-			value = {
-				decorations: retain ? value.decorations.map(transaction.changes) : Decoration.none,
+	update(val, trans) {
+		if (trans.isUserEvent('load')) {
+			val = { decorations: Decoration.none, current: false, explicit: false, ranges: [] };
+		} else if (trans.docChanged) {
+			const retain = trans.state.facet(sourceFacet)?.retainOnEdit;
+			val = {
+				decorations: retain ? val.decorations.map(trans.changes) : Decoration.none,
 				current    : false,
 				explicit   : false,
-				ranges     : retain ? value.ranges.map(range => ({
+				ranges     : retain ? val.ranges.map(range => ({
 					...range,
-					from: transaction.changes.mapPos(range.from, 1),
-					to  : transaction.changes.mapPos(range.to, -1),
+					from: trans.changes.mapPos(range.from, 1),
+					to  : trans.changes.mapPos(range.to, -1),
 				})).filter(range => range.from < range.to) : [],
 			};
 		}
-		const sharedSyntax  = transaction.state.field(syntaxAnalysisState, false);
-		const common        = sharedSyntax ? null : transaction.state.field(commonAnalysisState, false);
-		const commonChanged = !sharedSyntax && transaction.startState.field(commonAnalysisState, false) !== common;
-		const options       = transaction.state.facet(displayOptions);
+		const sharedSyntax  = trans.state.field(syntaxAnalysisState, false);
+		const common        = sharedSyntax ? null : trans.state.field(commonAnalysisState, false);
+		const commonChanged = !sharedSyntax && trans.startState.field(commonAnalysisState, false) !== common;
+		const options       = trans.state.facet(displayOptions);
 		if (commonChanged) {
 			const ranges = common ? commonRanges(common, options) : [];
-			value = {
-				decorations: decorationsFor(ranges, transaction.newDoc, options),
+			val = {
+				decorations: decorationsFor(ranges, trans.newDoc, options),
 				current    : !!common && !common.stale,
 				explicit   : false,
 				ranges,
 			};
-		} else if (transaction.startState.facet(displayOptions) !== options) {
-			const ranges = common && !value.explicit ? commonRanges(common, options) : value.ranges;
-			value = {
-				decorations: decorationsFor(ranges, transaction.newDoc, options),
-				current    : value.explicit ? value.current : value.current && !!common && !common.stale,
-				explicit   : value.explicit,
+		} else if (trans.startState.facet(displayOptions) !== options) {
+			const ranges = common && !val.explicit ? commonRanges(common, options) : val.ranges;
+			val = {
+				decorations: decorationsFor(ranges, trans.newDoc, options),
+				current    : val.explicit ? val.current : val.current && !!common && !common.stale,
+				explicit   : val.explicit,
 				ranges,
 			};
 		}
-		for (const effect of transaction.effects) {
-			if (!effect.is(setSyntaxHighlights)) continue;
-			const ranges = effect.value;
-			value = {
-				decorations: decorationsFor(ranges, transaction.newDoc, options),
+		for (const e of trans.effects) {
+			if (!e.is(setSyntaxHighlights)) continue;
+			const ranges = e.value;
+			val = {
+				decorations: decorationsFor(ranges, trans.newDoc, options),
 				current    : ranges.length > 0,
 				explicit   : true,
 				ranges     : ranges.slice(),
 			};
 		}
-		return value;
+		return val;
 	},
 });
 
@@ -152,9 +152,9 @@ function reconcileRetainedComments(decorations, ranges, doc, parsedTo) {
 	const comments = [];
 	for (const range of ranges.filter(range => range.kind === 'comment' && range.from < parsedTo)
 		.sort((a, b) => a.from - b.from)) {
-		const previous = comments.at(-1), to = Math.min(range.to, parsedTo);
-		if (previous && range.from <= previous.to) {
-			previous.to = Math.max(previous.to, to);
+		const prev = comments.at(-1), to = Math.min(range.to, parsedTo);
+		if (prev && range.from <= prev.to) {
+			prev.to = Math.max(prev.to, to);
 		} else {
 			comments.push({ from: range.from, to });
 		}
@@ -200,7 +200,7 @@ function reconcileRetainedComments(decorations, ranges, doc, parsedTo) {
 	return Decoration.set(retained, true);
 }
 
-function sourceDecorations(state, source) {
+function sourceDecorations(state, src) {
 	const supplied = state.field(syntaxHighlights);
 	const common   = state.field(commonAnalysisState, false);
 	const options  = state.facet(displayOptions);
@@ -213,15 +213,15 @@ function sourceDecorations(state, source) {
 	if (common && !common.stale) {
 		return supplied.current ? supplied.decorations : decorationsFor(commonRanges(common, options), state.doc, options);
 	}
-	if (!source || (source.retainOnEdit && supplied.current)) {
+	if (!src || (src.retainOnEdit && supplied.current)) {
 		return supplied.decorations;
 	}
-	const ranges = source.analyze(state);
-	if (!source.retainOnEdit) {
+	const ranges = src.analyze(state);
+	if (!src.retainOnEdit) {
 		return decorationsFor(ranges, state.doc, options);
 	}
-	const retained = source.reconcileComments
-		? reconcileRetainedComments(supplied.decorations, activeRanges(ranges, options), state.doc, source.reconcileComments(state))
+	const retained = src.reconcileComments
+		? reconcileRetainedComments(supplied.decorations, activeRanges(ranges, options), state.doc, src.reconcileComments(state))
 		: supplied.decorations;
 	const uncovered = [];
 	for (const range of activeRanges(ranges, options)) {
@@ -241,20 +241,20 @@ function sourceDecorations(state, source) {
 
 const sourceHighlights = ViewPlugin.fromClass(class {
 	constructor(view) {
-		const source = view.state.facet(sourceFacet);
-		this.decorations = sourceDecorations(view.state, source);
+		const src = view.state.facet(sourceFacet);
+		this.decorations = sourceDecorations(view.state, src);
 	}
 
 	update(update) {
-		const source = update.state.facet(sourceFacet);
+		const src = update.state.facet(sourceFacet);
 		if (
-			source !== update.startState.facet(sourceFacet) ||
+			src !== update.startState.facet(sourceFacet) ||
 			update.docChanged ||
-			source?.needsRefresh(update) ||
+			src?.needsRefresh(update) ||
 			update.startState.field(syntaxHighlights) !== update.state.field(syntaxHighlights) ||
 			update.startState.field(syntaxAnalysisState, false) !== update.state.field(syntaxAnalysisState, false)
 		) {
-			this.decorations = sourceDecorations(update.state, source);
+			this.decorations = sourceDecorations(update.state, src);
 		}
 	}
 }, { decorations: plugin => plugin.decorations });

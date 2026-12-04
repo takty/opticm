@@ -9,9 +9,9 @@ import { highlightTree } from "@lezer/highlight";
 
 // .build/analysis/common-analysis.js
 import { StateEffect, StateField } from "@codemirror/state";
-var structureKinds = /* @__PURE__ */ new Set(["function", "class", "branch", "branch2", "loop", "loop2", "exception"]);
-var declarationMutabilities = /* @__PURE__ */ new Set(["mutable", "immutable", "unknown"]);
-var declarationScopes = /* @__PURE__ */ new Set(["function", "lexical", "member", "parameter", "unknown"]);
+var structKinds = /* @__PURE__ */ new Set(["function", "class", "branch", "branch2", "loop", "loop2", "exception"]);
+var declMuts = /* @__PURE__ */ new Set(["mutable", "immutable", "unknown"]);
+var declScopes = /* @__PURE__ */ new Set(["function", "lexical", "member", "parameter", "unknown"]);
 var syntaxKinds = /* @__PURE__ */ new Set([
   "comment",
   "keyword",
@@ -32,35 +32,35 @@ var syntaxKinds = /* @__PURE__ */ new Set([
   "local-reference",
   "variable-reference"
 ]);
-var referenceRoles = /* @__PURE__ */ new Set(["definition", "reference"]);
+var refRoles = /* @__PURE__ */ new Set(["definition", "reference"]);
 function referencesFromSyntax(syntax) {
-  const references = /* @__PURE__ */ new Map();
+  const ref = /* @__PURE__ */ new Map();
   for (const { from, to, kind } of syntax) {
     const role = kind === "definition" ? "definition" : ["local-reference", "variable-reference"].includes(kind) ? "reference" : null;
     if (!role) continue;
     const key = `${role}:${from}:${to}`;
     const scope = kind === "local-reference" ? "local" : "unknown";
-    const previous = references.get(key);
-    if (!previous || scope === "local") references.set(key, { from, to, role, scope });
+    const pref = ref.get(key);
+    if (!pref || scope === "local") ref.set(key, { from, to, role, scope });
   }
-  return [...references.values()];
+  return [...ref.values()];
 }
 function createCommonAnalysis(data) {
   if (!data || !Number.isInteger(data.version) || data.version < 0 || !Number.isInteger(data.sourceLength) || data.sourceLength < 0 || typeof data.complete !== "boolean") {
     throw new TypeError("Invalid common analysis metadata");
   }
-  const structures = copyRanges(data.structures, data.sourceLength, "structure", (item) => {
-    if (!structureKinds.has(item.kind)) {
+  const sts = copyRanges(data.structures, data.sourceLength, "structure", (item) => {
+    if (!structKinds.has(item.kind)) {
       throw new TypeError("Invalid structure kind");
     }
-    const branches = item.branches ?? [];
-    if (!Array.isArray(branches) || branches.some((position) => !Number.isInteger(position) || position < item.from || position > item.to)) {
+    const bras = item.branches ?? [];
+    if (!Array.isArray(bras) || bras.some((position) => !Number.isInteger(position) || position < item.from || position > item.to)) {
       throw new RangeError("Invalid structure branches");
     }
-    return { kind: item.kind, branches: Object.freeze(branches.slice()) };
+    return { kind: item.kind, branches: Object.freeze(bras.slice()) };
   });
-  const declarations = copyRanges(data.declarations, data.sourceLength, "declaration", (item) => {
-    if (item.kind !== "variable" || !declarationMutabilities.has(item.mutability) || !declarationScopes.has(item.scope)) {
+  const decls = copyRanges(data.declarations, data.sourceLength, "declaration", (item) => {
+    if (item.kind !== "variable" || !declMuts.has(item.mutability) || !declScopes.has(item.scope)) {
       throw new TypeError("Invalid declaration classification");
     }
     return { kind: item.kind, mutability: item.mutability, scope: item.scope };
@@ -71,18 +71,18 @@ function createCommonAnalysis(data) {
     }
     return { kind: item.kind };
   });
-  const references = copyRanges(data.references, data.sourceLength, "reference", (item) => {
-    if (!referenceRoles.has(item.role) || !["local", "unknown"].includes(item.scope)) {
+  const refs = copyRanges(data.references, data.sourceLength, "reference", (item) => {
+    if (!refRoles.has(item.role) || !["local", "unknown"].includes(item.scope)) {
       throw new TypeError("Invalid reference classification");
     }
     return { role: item.role, scope: item.scope };
   });
-  const sections = copyPositions(data.sections, data.sourceLength);
-  for (const ranges of [structures, declarations, syntax, references, sections]) {
-    for (const range of ranges) {
-      Object.freeze(range);
+  const sects = copyPositions(data.sections, data.sourceLength);
+  for (const rs of [sts, decls, syntax, refs, sects]) {
+    for (const r of rs) {
+      Object.freeze(r);
     }
-    Object.freeze(ranges);
+    Object.freeze(rs);
   }
   return Object.freeze({
     version: data.version,
@@ -90,104 +90,104 @@ function createCommonAnalysis(data) {
     complete: data.complete,
     syntaxComplete: data.syntaxComplete !== false,
     stale: data.stale === true,
-    structures,
-    declarations,
+    structures: sts,
+    declarations: decls,
     syntax,
-    references,
-    sections
+    references: refs,
+    sections: sects
   });
 }
-function copyRanges(items, sourceLength, label, copyClassification) {
+function copyRanges(items, srcLen, label, copyClassification) {
   if (!Array.isArray(items)) {
     throw new TypeError(`Common analysis ${label}s must be an array`);
   }
   return items.map((item) => {
-    if (!item || !Number.isInteger(item.from) || !Number.isInteger(item.to) || item.from < 0 || item.from >= item.to || item.to > sourceLength) {
+    if (!item || !Number.isInteger(item.from) || !Number.isInteger(item.to) || item.from < 0 || item.from >= item.to || item.to > srcLen) {
       throw new RangeError(`Invalid common analysis ${label} range`);
     }
     return { from: item.from, to: item.to, ...copyClassification(item) };
   });
 }
-function copyPositions(items, sourceLength) {
+function copyPositions(items, srcLen) {
   if (!Array.isArray(items)) {
     throw new TypeError("Common analysis sections must be an array");
   }
-  let previous = -1;
+  let prev = -1;
   return items.map((item) => {
-    if (!item || item.kind !== "function" || !Number.isInteger(item.from) || item.from < 0 || item.from >= sourceLength || item.from < previous) {
+    if (!item || item.kind !== "function" || !Number.isInteger(item.from) || item.from < 0 || item.from >= srcLen || item.from < prev) {
       throw new RangeError("Invalid common analysis section");
     }
-    previous = item.from;
+    prev = item.from;
     return { kind: item.kind, from: item.from };
   });
 }
 var setCommonAnalysis = StateEffect.define();
 var commonAnalysisState = StateField.define({
   create: () => null,
-  update(value, transaction) {
-    if (transaction.isUserEvent("load")) value = null;
-    else if (transaction.docChanged && value) value = mapAnalysis(value, transaction);
-    for (const effect of transaction.effects) {
-      if (!effect.is(setCommonAnalysis)) continue;
-      if (effect.value === null) {
-        value = null;
+  update(val, trans) {
+    if (trans.isUserEvent("load")) val = null;
+    else if (trans.docChanged && val) val = mapAnalysis(val, trans);
+    for (const e of trans.effects) {
+      if (!e.is(setCommonAnalysis)) continue;
+      if (e.value === null) {
+        val = null;
         continue;
       }
-      const next = createCommonAnalysis(effect.value);
-      if (next.sourceLength !== transaction.newDoc.length) {
+      const next = createCommonAnalysis(e.value);
+      if (next.sourceLength !== trans.newDoc.length) {
         throw new RangeError("Common analysis does not match the document length");
       }
-      if (value && (next.version < value.version || value.stale && next.version <= value.version)) {
+      if (val && (next.version < val.version || val.stale && next.version <= val.version)) {
         continue;
       }
-      value = value ? reuseStructureRanges(value, next) : next;
+      val = val ? reuseStructureRanges(val, next) : next;
     }
-    return value;
+    return val;
   }
 });
-function reuseStructureRanges(previous, next) {
+function reuseStructureRanges(prev, next) {
   const sameRanges = (before, after, sameDetails) => before.length === after.length && before.every((item, i) => {
     const other = after[i];
     return item.from === other.from && item.to === other.to && item.kind === other.kind && sameDetails(item, other);
   });
-  const structures = sameRanges(previous.structures, next.structures, (a, b) => a.branches.length === b.branches.length && a.branches.every((offset, i) => offset === b.branches[i])) ? previous.structures : next.structures;
-  const declarations = sameRanges(previous.declarations, next.declarations, (a, b) => a.mutability === b.mutability && a.scope === b.scope) ? previous.declarations : next.declarations;
-  if (structures === next.structures && declarations === next.declarations) return next;
-  return Object.freeze({ ...next, structures, declarations });
+  const sts = sameRanges(prev.structures, next.structures, (a, b) => a.branches.length === b.branches.length && a.branches.every((offset, i) => offset === b.branches[i])) ? prev.structures : next.structures;
+  const decls = sameRanges(prev.declarations, next.declarations, (a, b) => a.mutability === b.mutability && a.scope === b.scope) ? prev.declarations : next.declarations;
+  if (sts === next.structures && decls === next.declarations) return next;
+  return Object.freeze({ ...next, structures: sts, declarations: decls });
 }
-function mapAnalysis(analysis, transaction) {
+function mapAnalysis(analysis, trans) {
   const changes = [];
-  transaction.changes.iterChangedRanges((from, to) => {
+  trans.changes.iterChangedRanges((from, to) => {
     changes.push({ from, to });
   });
   const mapRange = (range, retainOnEdit) => {
     const affected = changes.some(({ from: from2, to: to2 }) => retainOnEdit ? from2 <= range.from && to2 >= range.to : from2 === to2 ? from2 >= range.from && from2 <= range.to : from2 < range.to && to2 > range.from);
     if (affected) return null;
-    const from = transaction.changes.mapPos(range.from, 1);
-    const to = transaction.changes.mapPos(range.to, -1);
+    const from = trans.changes.mapPos(range.from, 1);
+    const to = trans.changes.mapPos(range.to, -1);
     return from < to ? { ...range, from, to } : null;
   };
   const mapRanges = (ranges, retainOnEdit = false) => ranges.map((range) => mapRange(range, retainOnEdit)).filter(Boolean);
-  const structures = mapRanges(analysis.structures, true).map((item) => ({
+  const sts = mapRanges(analysis.structures, true).map((item) => ({
     ...item,
-    branches: item.branches.map((position) => transaction.changes.mapPos(position, 1)).filter((position) => position >= item.from && position <= item.to)
+    branches: item.branches.map((position) => trans.changes.mapPos(position, 1)).filter((position) => position >= item.from && position <= item.to)
   }));
-  const declarations = mapRanges(analysis.declarations, true);
+  const decls = mapRanges(analysis.declarations, true);
   const syntax = mapRanges(analysis.syntax);
-  const references = mapRanges(analysis.references);
-  const sections = analysis.sections.filter((item) => !changes.some(({ from, to }) => from <= item.from && to > item.from)).map((item) => ({
+  const refs = mapRanges(analysis.references);
+  const sects = analysis.sections.filter((item) => !changes.some(({ from, to }) => from <= item.from && to > item.from)).map((item) => ({
     ...item,
-    from: transaction.changes.mapPos(item.from, 1)
-  })).filter((item) => item.from < transaction.newDoc.length);
+    from: trans.changes.mapPos(item.from, 1)
+  })).filter((item) => item.from < trans.newDoc.length);
   return createCommonAnalysis({
     ...analysis,
-    sourceLength: transaction.newDoc.length,
+    sourceLength: trans.newDoc.length,
     stale: true,
-    structures,
-    declarations,
+    structures: sts,
+    declarations: decls,
     syntax,
-    references,
-    sections
+    references: refs,
+    sections: sects
   });
 }
 
@@ -256,13 +256,13 @@ function mergeSyntax(interim, analyzed) {
 function referenceKey({ from, to, role }) {
   return `${from}:${to}:${role}`;
 }
-function updateSyntax(state, previous) {
+function updateSyntax(state, prev) {
   const classifier = state.facet(syntaxClassifier);
   const tree = syntaxTree(state);
   const analysis = state.field(commonAnalysisState, false);
-  const interim = previous?.tree === tree && previous.doc === state.doc && previous.classifier === classifier ? previous.interim : { ...readLezer(state, tree, classifier), classifiesLocalReferences: !!classifier.collectInterimReferences };
-  if (previous?.interim === interim && previous.analysis === analysis) {
-    return previous;
+  const interim = prev?.tree === tree && prev.doc === state.doc && prev.classifier === classifier ? prev.interim : { ...readLezer(state, tree, classifier), classifiesLocalReferences: !!classifier.collectInterimReferences };
+  if (prev?.interim === interim && prev.analysis === analysis) {
+    return prev;
   }
   return {
     doc: state.doc,
@@ -275,7 +275,7 @@ function updateSyntax(state, previous) {
 }
 var syntaxAnalysisState = StateField2.define({
   create: (state) => updateSyntax(state, null),
-  update: (previous, transaction) => updateSyntax(transaction.state, previous)
+  update: (prev, trans) => updateSyntax(trans.state, prev)
 });
 
 // .build/extensions/syntax-highlighting/index.js
@@ -645,54 +645,54 @@ function decorationsFor(ranges, doc, options) {
 }
 var syntaxHighlights = StateField3.define({
   create: () => ({ decorations: Decoration.none, current: false, explicit: false, ranges: [] }),
-  update(value, transaction) {
-    if (transaction.isUserEvent("load")) {
-      value = { decorations: Decoration.none, current: false, explicit: false, ranges: [] };
-    } else if (transaction.docChanged) {
-      const retain = transaction.state.facet(sourceFacet)?.retainOnEdit;
-      value = {
-        decorations: retain ? value.decorations.map(transaction.changes) : Decoration.none,
+  update(val, trans) {
+    if (trans.isUserEvent("load")) {
+      val = { decorations: Decoration.none, current: false, explicit: false, ranges: [] };
+    } else if (trans.docChanged) {
+      const retain = trans.state.facet(sourceFacet)?.retainOnEdit;
+      val = {
+        decorations: retain ? val.decorations.map(trans.changes) : Decoration.none,
         current: false,
         explicit: false,
-        ranges: retain ? value.ranges.map((range) => ({
+        ranges: retain ? val.ranges.map((range) => ({
           ...range,
-          from: transaction.changes.mapPos(range.from, 1),
-          to: transaction.changes.mapPos(range.to, -1)
+          from: trans.changes.mapPos(range.from, 1),
+          to: trans.changes.mapPos(range.to, -1)
         })).filter((range) => range.from < range.to) : []
       };
     }
-    const sharedSyntax = transaction.state.field(syntaxAnalysisState, false);
-    const common = sharedSyntax ? null : transaction.state.field(commonAnalysisState2, false);
-    const commonChanged = !sharedSyntax && transaction.startState.field(commonAnalysisState2, false) !== common;
-    const options = transaction.state.facet(displayOptions);
+    const sharedSyntax = trans.state.field(syntaxAnalysisState, false);
+    const common = sharedSyntax ? null : trans.state.field(commonAnalysisState2, false);
+    const commonChanged = !sharedSyntax && trans.startState.field(commonAnalysisState2, false) !== common;
+    const options = trans.state.facet(displayOptions);
     if (commonChanged) {
       const ranges = common ? commonRanges(common, options) : [];
-      value = {
-        decorations: decorationsFor(ranges, transaction.newDoc, options),
+      val = {
+        decorations: decorationsFor(ranges, trans.newDoc, options),
         current: !!common && !common.stale,
         explicit: false,
         ranges
       };
-    } else if (transaction.startState.facet(displayOptions) !== options) {
-      const ranges = common && !value.explicit ? commonRanges(common, options) : value.ranges;
-      value = {
-        decorations: decorationsFor(ranges, transaction.newDoc, options),
-        current: value.explicit ? value.current : value.current && !!common && !common.stale,
-        explicit: value.explicit,
+    } else if (trans.startState.facet(displayOptions) !== options) {
+      const ranges = common && !val.explicit ? commonRanges(common, options) : val.ranges;
+      val = {
+        decorations: decorationsFor(ranges, trans.newDoc, options),
+        current: val.explicit ? val.current : val.current && !!common && !common.stale,
+        explicit: val.explicit,
         ranges
       };
     }
-    for (const effect of transaction.effects) {
-      if (!effect.is(setSyntaxHighlights)) continue;
-      const ranges = effect.value;
-      value = {
-        decorations: decorationsFor(ranges, transaction.newDoc, options),
+    for (const e of trans.effects) {
+      if (!e.is(setSyntaxHighlights)) continue;
+      const ranges = e.value;
+      val = {
+        decorations: decorationsFor(ranges, trans.newDoc, options),
         current: ranges.length > 0,
         explicit: true,
         ranges: ranges.slice()
       };
     }
-    return value;
+    return val;
   }
 });
 function syntaxHighlightingSource(analyze, needsRefresh = () => false, { retainOnEdit = false, reconcileComments = null } = {}) {
@@ -704,9 +704,9 @@ function reconcileRetainedComments(decorations, ranges, doc, parsedTo) {
   }
   const comments = [];
   for (const range of ranges.filter((range2) => range2.kind === "comment" && range2.from < parsedTo).sort((a, b) => a.from - b.from)) {
-    const previous = comments.at(-1), to = Math.min(range.to, parsedTo);
-    if (previous && range.from <= previous.to) {
-      previous.to = Math.max(previous.to, to);
+    const prev = comments.at(-1), to = Math.min(range.to, parsedTo);
+    if (prev && range.from <= prev.to) {
+      prev.to = Math.max(prev.to, to);
     } else {
       comments.push({ from: range.from, to });
     }
@@ -751,7 +751,7 @@ function reconcileRetainedComments(decorations, ranges, doc, parsedTo) {
   });
   return Decoration.set(retained, true);
 }
-function sourceDecorations(state, source) {
+function sourceDecorations(state, src) {
   const supplied = state.field(syntaxHighlights);
   const common = state.field(commonAnalysisState2, false);
   const options = state.facet(displayOptions);
@@ -763,14 +763,14 @@ function sourceDecorations(state, source) {
   if (common && !common.stale) {
     return supplied.current ? supplied.decorations : decorationsFor(commonRanges(common, options), state.doc, options);
   }
-  if (!source || source.retainOnEdit && supplied.current) {
+  if (!src || src.retainOnEdit && supplied.current) {
     return supplied.decorations;
   }
-  const ranges = source.analyze(state);
-  if (!source.retainOnEdit) {
+  const ranges = src.analyze(state);
+  if (!src.retainOnEdit) {
     return decorationsFor(ranges, state.doc, options);
   }
-  const retained = source.reconcileComments ? reconcileRetainedComments(supplied.decorations, activeRanges(ranges, options), state.doc, source.reconcileComments(state)) : supplied.decorations;
+  const retained = src.reconcileComments ? reconcileRetainedComments(supplied.decorations, activeRanges(ranges, options), state.doc, src.reconcileComments(state)) : supplied.decorations;
   const uncovered = [];
   for (const range of activeRanges(ranges, options)) {
     let from = range.from;
@@ -788,13 +788,13 @@ function sourceDecorations(state, source) {
 }
 var sourceHighlights = ViewPlugin2.fromClass(class {
   constructor(view) {
-    const source = view.state.facet(sourceFacet);
-    this.decorations = sourceDecorations(view.state, source);
+    const src = view.state.facet(sourceFacet);
+    this.decorations = sourceDecorations(view.state, src);
   }
   update(update) {
-    const source = update.state.facet(sourceFacet);
-    if (source !== update.startState.facet(sourceFacet) || update.docChanged || source?.needsRefresh(update) || update.startState.field(syntaxHighlights) !== update.state.field(syntaxHighlights) || update.startState.field(syntaxAnalysisState, false) !== update.state.field(syntaxAnalysisState, false)) {
-      this.decorations = sourceDecorations(update.state, source);
+    const src = update.state.facet(sourceFacet);
+    if (src !== update.startState.facet(sourceFacet) || update.docChanged || src?.needsRefresh(update) || update.startState.field(syntaxHighlights) !== update.state.field(syntaxHighlights) || update.startState.field(syntaxAnalysisState, false) !== update.state.field(syntaxAnalysisState, false)) {
+      this.decorations = sourceDecorations(update.state, src);
     }
   }
 }, { decorations: (plugin) => plugin.decorations });

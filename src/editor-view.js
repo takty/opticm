@@ -54,15 +54,15 @@ const selectionState = EditorView.editorAttributes.compute(['selection'], state 
 
 const highlightField = StateField.define({
 	create: () => new Map(),
-	update(value, transaction) {
-		let next = transaction.docChanged || transaction.isUserEvent('load') ? new Map() : value;
-		for (const effect of transaction.effects) {
-			if (effect.is(addHighlight)) {
-				if (next === value) next = new Map(value);
-				next.set(effect.value.id, effect.value.position);
-			} else if (effect.is(removeHighlight) && next.has(effect.value)) {
-				if (next === value) next = new Map(value);
-				next.delete(effect.value);
+	update(val, trans) {
+		let next = trans.docChanged || trans.isUserEvent('load') ? new Map() : val;
+		for (const e of trans.effects) {
+			if (e.is(addHighlight)) {
+				if (next === val) next = new Map(val);
+				next.set(e.value.id, e.value.position);
+			} else if (e.is(removeHighlight) && next.has(e.value)) {
+				if (next === val) next = new Map(val);
+				next.delete(e.value);
 			}
 		}
 		return next;
@@ -75,12 +75,12 @@ const highlightField = StateField.define({
 
 const argumentHintField = StateField.define({
 	create: () => null,
-	update(value, transaction) {
-		if (transaction.docChanged || transaction.selection || transaction.isUserEvent('load')) value = null;
-		for (const effect of transaction.effects) {
-			if (effect.is(setArgumentHint)) value = effect.value;
+	update(val, trans) {
+		if (trans.docChanged || trans.selection || trans.isUserEvent('load')) val = null;
+		for (const e of trans.effects) {
+			if (e.is(setArgumentHint)) val = e.value;
 		}
-		return value;
+		return val;
 	},
 	provide: field => showTooltip.from(field),
 });
@@ -105,7 +105,7 @@ export class Editor {
 				const before = view.state;
 				view.update(transactions);
 				onUpdate?.(before, transactions);
-				if (transactions.some(transaction => transaction.docChanged || transaction.selection || transaction.isUserEvent('load'))) {
+				if (transactions.some(trans => trans.docChanged || trans.selection || trans.isUserEvent('load'))) {
 					this.afterEdit(transactions);
 				}
 			},
@@ -186,7 +186,7 @@ export class Editor {
 			EditorState.tabSize.of(TAB_SIZE),
 			indentUnit.of('\t'),
 			EditorState.allowMultipleSelections.of(true),
-			EditorState.transactionFilter.of(transaction => !transaction.docChanged || allowChanges() ? transaction : []),
+			EditorState.transactionFilter.of(trans => !trans.docChanged || allowChanges() ? trans : []),
 			this.history.of(history({ newGroupDelay: 200 })),
 			this.#createKeyBindings(),
 			this.options.closeBrackets.of([]),
@@ -290,18 +290,18 @@ export class Editor {
 		if (!this.canUseCompletion()) {
 			this.closeCompletion();
 		}
-		const previous           = this.optionState ?? {};
+		const prev               = this.optionState ?? {};
 		const effects            = [];
-		const diagnosticsChanged = previous.diagnosticSource !== diagnosticSource;
-		if (previous.autoIndent !== settings.autoIndent) {
+		const diagnosticsChanged = prev.diagnosticSource !== diagnosticSource;
+		if (prev.autoIndent !== settings.autoIndent) {
 			effects.push(this.options.indentOnInput.reconfigure(settings.autoIndent ? indentOnInput() : []));
 		}
-		this.#addLayoutEffects(effects, settings, previous, phrases);
+		this.#addLayoutEffects(effects, settings, prev, phrases);
 		const { lineNumbers = true, lineNumberStart = 1 } = settings;
 		const numberMode = lineNumbers && (sectionNumbers ? 'function' : 'absolute');
-		this.#addHighlightEffects(effects, settings, previous, numberMode, lineNumberStart);
+		this.#addHighlightEffects(effects, settings, prev, numberMode, lineNumberStart);
 		const bracketsEnabled = settings.bracketMatching && this.language.supportsBracketMatching;
-		this.#addAccessEffects(effects, settings, previous, bracketsEnabled);
+		this.#addAccessEffects(effects, settings, prev, bracketsEnabled);
 		if (diagnosticsChanged) {
 			effects.push(this.options.diagnostics.reconfigure(this.#createDiagnosticExtension(diagnosticSource)));
 		}
@@ -320,51 +320,51 @@ export class Editor {
 		this.refresh();
 	}
 
-	#addLayoutEffects(effects, settings, previous, phrases) {
-		if (previous.fontFamily !== settings.fontFamily || previous.fontSize !== settings.fontSize ||
-			previous.lineHeight !== settings.lineHeight) {
+	#addLayoutEffects(effects, settings, prev, phrases) {
+		if (prev.fontFamily !== settings.fontFamily || prev.fontSize !== settings.fontSize ||
+			prev.lineHeight !== settings.lineHeight) {
 			effects.push(this.options.font.reconfigure(EditorView.theme({
 				'&': { fontFamily: settings.fontFamily, fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight + '%' },
 			})));
 		}
-		if (previous.phrases !== phrases) effects.push(this.options.phrases.reconfigure(EditorState.phrases.of(phrases)));
-		if (previous.lineWrapping !== settings.lineWrapping) {
+		if (prev.phrases !== phrases) effects.push(this.options.phrases.reconfigure(EditorState.phrases.of(phrases)));
+		if (prev.lineWrapping !== settings.lineWrapping) {
 			effects.push(this.options.wrapping.reconfigure(settings.lineWrapping ? EditorView.lineWrapping : []));
 		}
-		if (previous.rulers !== settings.rulers) {
+		if (prev.rulers !== settings.rulers) {
 			effects.push(this.options.rulers.reconfigure(settings.rulers ? indentRulers : []));
 		}
-		if (previous.easyLineSelection !== settings.easyLineSelection) {
+		if (prev.easyLineSelection !== settings.easyLineSelection) {
 			effects.push(this.options.gutterSelection.reconfigure(settings.easyLineSelection ? easyLineSelection : []));
 		}
 	}
 
-	#addHighlightEffects(effects, settings, previous, numberMode, lineNumberStart) {
-		if (previous.numberMode !== numberMode || previous.lineNumberStart !== lineNumberStart) {
+	#addHighlightEffects(effects, settings, prev, numberMode, lineNumberStart) {
+		if (prev.numberMode !== numberMode || prev.lineNumberStart !== lineNumberStart) {
 			effects.push(this.options.numbers.reconfigure(createLineNumberExtensions(numberMode, lineNumberStart)));
 		}
-		if (previous.structureHighlight !== settings.structureHighlight ||
-			previous.declarationHighlight !== settings.declarationHighlight || previous.referenceHighlight !== settings.referenceHighlight) {
+		if (prev.structureHighlight !== settings.structureHighlight ||
+			prev.declarationHighlight !== settings.declarationHighlight || prev.referenceHighlight !== settings.referenceHighlight) {
 			effects.push(this.options.structure.reconfigure(createStructureExtensions(settings)));
 		}
-		if (previous.syntaxHighlight !== settings.syntaxHighlight ||
-			previous.semanticHighlight !== settings.semanticHighlight) {
+		if (prev.syntaxHighlight !== settings.syntaxHighlight ||
+			prev.semanticHighlight !== settings.semanticHighlight) {
 			effects.push(this.options.syntax.reconfigure(createSyntaxExtensions(settings)));
 		}
-		if (previous.functionMarkers !== this.functionMarkers) {
+		if (prev.functionMarkers !== this.functionMarkers) {
 			effects.push(this.options.functionMarkers.reconfigure(this.functionMarkers ? functionScrollMarkers : []));
 		}
 	}
 
-	#addAccessEffects(effects, settings, previous, bracketsEnabled) {
-		if (previous.bracketsEnabled !== bracketsEnabled) {
+	#addAccessEffects(effects, settings, prev, bracketsEnabled) {
+		if (prev.bracketsEnabled !== bracketsEnabled) {
 			effects.push(this.options.brackets.reconfigure(bracketsEnabled ? bracketMatchingExtension : []));
 		}
-		if (previous.closeBrackets !== settings.closeBrackets || previous.closeBraces !== settings.closeBraces) {
+		if (prev.closeBrackets !== settings.closeBrackets || prev.closeBraces !== settings.closeBraces) {
 			effects.push(this.options.closeBrackets.reconfigure(settings.closeBrackets
 				? this.language.closeBrackets(settings.closeBraces) : []));
 		}
-		if (previous.readOnly !== this.readOnly || previous.enabled !== this.enabled) {
+		if (prev.readOnly !== this.readOnly || prev.enabled !== this.enabled) {
 			effects.push(this.options.access.reconfigure([
 				EditorState.readOnly.of(this.readOnly || !this.enabled),
 				EditorView.editable.of(this.enabled),
@@ -525,9 +525,9 @@ export class Editor {
 	afterEdit(transactions) {
 		if (this.abort.signal.aborted) return;
 
-		const transaction = transactions.at(-1);
+		const trans = transactions.at(-1);
 		const { view } = this;
-		if (view.state !== transaction.state) return;
+		if (view.state !== trans.state) return;
 
 		if (view.hasFocus) {
 			view.contentDOM.style.cursor = view.dom.ownerDocument.defaultView
@@ -538,11 +538,11 @@ export class Editor {
 			this.pointerTimer = setTimeout(() => { view.contentDOM.style.cursor = ''; }, 500);
 		}
 		const head = view.state.doc.lineAt(view.state.selection.main.head).number;
-		if (transaction.docChanged) {
+		if (trans.docChanged) {
 			this.changedLine = null;
-			if (this.autoFormat && transaction.isUserEvent('input') && !view.compositionStarted) {
+			if (this.autoFormat && trans.isUserEvent('input') && !view.compositionStarted) {
 				const lines = new Set();
-				transaction.changes.iterChanges((_from, _to, start, end) => {
+				trans.changes.iterChanges((_from, _to, start, end) => {
 					const first = view.state.doc.lineAt(start).number;
 					const last  = view.state.doc.lineAt(end).number;
 					for (let line = first; line < last; line++) {
@@ -555,7 +555,7 @@ export class Editor {
 					}
 				});
 				this.formatLines(lines);
-			} else if (this.autoFormat && transaction.isUserEvent('delete') && !view.compositionStarted) {
+			} else if (this.autoFormat && trans.isUserEvent('delete') && !view.compositionStarted) {
 				this.changedLine = head;
 			}
 		} else if (this.autoFormat && this.changedLine !== null && head !== this.changedLine && view.state.selection.main.empty) {

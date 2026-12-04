@@ -15,11 +15,11 @@ export const setSectionStarts = StateEffect.define();
 
 export const sectionNumberState = StateField.define({
 	create: () => [],
-	update(value, transaction) {
-		if (transaction.docChanged || transaction.isUserEvent('load')) value = [];
-		for (const effect of transaction.effects) {
-			if (!effect.is(setSectionStarts)) continue;
-			const starts = effect.value;
+	update(val, trans) {
+		if (trans.docChanged || trans.isUserEvent('load')) val = [];
+		for (const e of trans.effects) {
+			if (!e.is(setSectionStarts)) continue;
+			const starts = e.value;
 			if (!Array.isArray(starts)) {
 				throw new TypeError('Section starts must be an array');
 			}
@@ -28,15 +28,15 @@ export const sectionNumberState = StateField.define({
 				if (
 					!Number.isInteger(line) ||
 					line < 0 ||
-					line >= transaction.state.doc.lines ||
+					line >= trans.state.doc.lines ||
 					(index > 0 && line < starts[index - 1])
 				) {
 					throw new RangeError('Section starts must be ordered zero-based document lines');
 				}
 			}
-			value = starts.slice();
+			val = starts.slice();
 		}
-		return value;
+		return val;
 	},
 });
 
