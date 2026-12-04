@@ -30,6 +30,21 @@ const waitFor = async (predicate, message) => {
 	throw new Error(message);
 };
 
+function textPosition(element, offset) {
+	const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+	let node;
+	while ((node = walker.nextNode())) {
+		if (offset < node.length) {
+			const range = element.ownerDocument.createRange();
+			range.setStart(node, offset);
+			range.setEnd(node, offset + 1);
+			return range.getBoundingClientRect().left;
+		}
+		offset -= node.length;
+	}
+	throw new Error('Text offset is outside the element');
+}
+
 async function checkDetachedStructureViewer(host) {
 	const root = host.querySelector('.cm-editor');
 	const canvas = root.querySelector('.code-structure-view');
@@ -1767,12 +1782,23 @@ try {
 			const printEdge = print.querySelector('.opticm-print-gutter-edge');
 			const liveRuler = viewerHost.querySelector('.cm-opticm-rulers > span');
 			const liveEdge = getComputedStyle(viewerHost.querySelector('.cm-gutters'), '::after');
+			viewerHost.after(print);
+			const blockBounds = print.getBoundingClientRect();
+			const rulerBounds = printRuler?.getBoundingClientRect();
+			const edgeBounds = printEdge?.getBoundingClientRect();
+			const codeBounds = printedLines[0].parentElement.getBoundingClientRect();
+			const tabEnd = textPosition(printedLines[1], 1);
+			print.remove();
 			assert(
 				printRuler?.style.borderLeft === getComputedStyle(liveRuler).borderLeft &&
 					printEdge?.style.backgroundColor === liveEdge.backgroundColor &&
 					printEdge.style.backgroundImage === liveEdge.backgroundImage &&
-					print.querySelectorAll('.opticm-print-ruler').length === 3 * printedLines.length,
-				`${codeLanguage}: print preserves the indentation rulers and patterned gutter edge`,
+					print.querySelectorAll('.opticm-print-ruler').length === 3 &&
+					print.querySelectorAll('.opticm-print-gutter-edge').length === 1 &&
+					rulerBounds?.height === blockBounds.height && edgeBounds?.height === blockBounds.height &&
+					Math.abs(rulerBounds.left - tabEnd) < 0.5 &&
+					Math.abs(edgeBounds.right - codeBounds.left) < 1,
+				`${codeLanguage}: print draws continuous indentation rulers and a patterned gutter edge aligned to the code`,
 			);
 			const content = viewerHost.querySelector('.cm-content');
 			content.focus();
@@ -1806,6 +1832,60 @@ try {
 			editor?.destroy();
 			viewerHost.remove();
 			editorHost.remove();
+		}
+	}
+	for (const zoom of [1, 1.1]) {
+		for (const lineNumbers of ['absolute', 'off']) {
+			const host = document.createElement('div');
+			host.style.cssText = `position:fixed;left:0;top:0;width:360px;height:200px;zoom:${zoom}`;
+			host.className = 'print-ruler-test';
+			document.body.append(host);
+			let viewer;
+			try {
+				viewer = await createViewer(host, {
+					codeLanguage: null, lineNumbers,
+					value: '0123456789abcdefghij\n\tabcdefghij\n\t\tabcdefghij\n\t\t\tabcdefghij',
+				});
+				viewer.refresh();
+				await waitFor(() => Math.abs(host.querySelector('.cm-opticm-rulers span').getBoundingClientRect().left -
+					textPosition(host.querySelector('.cm-line'), 4)) < 0.5,
+				`live ruler aligns with characters at zoom ${zoom}`);
+				const print = await viewer.createPrintBlock({ width: 360 });
+				print.style.width = '360px';
+				host.append(print);
+				const lines = [...print.querySelectorAll('.opticm-print-text')];
+				const rules = [...print.querySelectorAll('.opticm-print-ruler')];
+				assert(rules.length === 3 && rules.every((rule, index) =>
+					Math.abs(rule.getBoundingClientRect().left - textPosition(lines[0], (index + 1) * 4)) < 0.5 &&
+					Math.abs(rule.getBoundingClientRect().left - textPosition(lines[index + 1], index + 1)) < 0.5),
+				`print rulers align with characters and tabs at zoom ${zoom} with line numbers ${lineNumbers}`);
+				if (lineNumbers === 'absolute') {
+					const edge = print.querySelector('.opticm-print-gutter-edge').getBoundingClientRect();
+					assert(Math.abs(edge.right - lines[0].parentElement.getBoundingClientRect().left) < 0.5,
+						`print gutter aligns with code at zoom ${zoom}`);
+				}
+				if (zoom === 1 && lineNumbers === 'absolute') {
+					const customStyle = document.createElement('style');
+					customStyle.textContent = '.print-ruler-test .cm-opticm-rulers > span:first-child { --opticm-indent-ruler-column: 2; }';
+					document.head.append(customStyle);
+					host.querySelector('.opticm').style.setProperty('--opticm-indent-ruler-color', '#123456');
+					try {
+						const customPrint = await viewer.createPrintBlock({ width: 360 });
+						customPrint.style.width = '360px';
+						host.append(customPrint);
+						const customRule = customPrint.querySelector('.opticm-print-ruler');
+						assert(Math.abs(customRule.getBoundingClientRect().left -
+							textPosition(customPrint.querySelector('.opticm-print-text'), 2)) < 0.5 &&
+							getComputedStyle(customRule).borderLeftColor === 'rgb(18, 52, 86)',
+						'print retains customized ruler columns and colors');
+					} finally {
+						customStyle.remove();
+					}
+				}
+			} finally {
+				viewer?.destroy();
+				host.remove();
+			}
 		}
 	}
 	const excerptHost = document.createElement('div');

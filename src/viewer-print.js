@@ -74,27 +74,39 @@ function snapshot(view) {
 	const strip            = document.createElement('canvas');
 	const context          = strip.getContext('2d');
 	const gutters          = gutter?.parentElement;
-	const gutterWidth      = gutters?.getBoundingClientRect().width ?? 0;
+	const gutterWidth      = (gutters?.getBoundingClientRect().width ?? 0) / view.scaleX;
 	const gutterBackground = gutters ? style(gutters).backgroundColor : '';
 	const edgeStyle        = gutters ? style(gutters, '::after') : null;
 	const edgeWidth        = edgeStyle && edgeStyle.content !== 'none' && edgeStyle.content !== 'normal'
 		? parseFloat(edgeStyle.width) || 0 : 0;
-	const columns = [
-		...(gutter ? [gutterWidth - edgeWidth + 'px'] : []),
-		...(edgeWidth ? [edgeWidth + 'px'] : []),
-		'minmax(0, 1fr)',
-	].join(' ');
+	block.style.setProperty('--opticm-print-gutter-width', gutterWidth + 'px');
+	block.style.setProperty('--opticm-print-edge-width', edgeWidth + 'px');
 	const rulerOverlay = view.dom.querySelector('.cm-ruler-overlay');
 	const rulerRight   = rulerOverlay?.getBoundingClientRect().right;
 	const codeLeft     = lines[0].getBoundingClientRect().left;
-	const rulers       = Array.from(rulerOverlay?.querySelectorAll('.cm-opticm-rulers > span') ?? []).flatMap(rule => {
-		const left = rule.getBoundingClientRect().left;
-		return left < rulerRight ? [{ left: left - codeLeft + 'px', borderLeft: style(rule).borderLeft }] : [];
-	});
+	if (rulerOverlay) {
+		const rulers = block.appendChild(document.createElement('div'));
+		rulers.className = 'opticm-print-rulers';
+		rulers.setAttribute('aria-hidden', 'true');
+		for (const liveRule of rulerOverlay.querySelectorAll('.cm-opticm-rulers > span')) {
+			const left = liveRule.getBoundingClientRect().left;
+			if (left >= rulerRight) continue;
+			const rule = rulers.appendChild(document.createElement('span'));
+			rule.className = 'opticm-print-ruler';
+			rule.style.left = (left - codeLeft) / view.scaleX + 'px';
+			rule.style.borderLeft = style(liveRule).borderLeft;
+		}
+	}
+	if (edgeWidth) {
+		const edge = block.appendChild(document.createElement('span'));
+		edge.className = 'opticm-print-gutter-edge';
+		edge.setAttribute('aria-hidden', 'true');
+		edge.style.backgroundColor = edgeStyle.backgroundColor;
+		edge.style.backgroundImage = edgeStyle.backgroundImage;
+	}
 	for (const [index, line] of lines.entries()) {
 		const row = block.appendChild(document.createElement('div'));
 		row.className = 'opticm-print-row';
-		row.style.gridTemplateColumns = columns;
 		if (gutter) {
 			const number = row.appendChild(document.createElement('div'));
 			number.className = 'opticm-print-number';
@@ -112,13 +124,6 @@ function snapshot(view) {
 			number.style.color = markerStyle.color;
 			copyStyledText(marker, number, style);
 		}
-		if (edgeWidth) {
-			const edge = row.appendChild(document.createElement('span'));
-			edge.className = 'opticm-print-gutter-edge';
-			edge.setAttribute('aria-hidden', 'true');
-			edge.style.backgroundColor = edgeStyle.backgroundColor;
-			edge.style.backgroundImage = edgeStyle.backgroundImage;
-		}
 		const code = row.appendChild(document.createElement('div'));
 		code.className = 'opticm-print-line';
 		const lineStyle = style(line);
@@ -127,12 +132,6 @@ function snapshot(view) {
 			paddingLeft: lineStyle.paddingLeft, paddingRight: lineStyle.paddingRight,
 			whiteSpace: lineStyle.whiteSpace,
 		});
-		for (const ruler of rulers) {
-			const rule = code.appendChild(document.createElement('span'));
-			rule.className = 'opticm-print-ruler';
-			rule.setAttribute('aria-hidden', 'true');
-			Object.assign(rule.style, ruler);
-		}
 		if (canvasBounds?.width && canvasBounds.height && context) {
 			const bounds = line.getBoundingClientRect();
 			const scale  = canvas.height / canvasBounds.height;
@@ -145,9 +144,9 @@ function snapshot(view) {
 				const guide = code.appendChild(document.createElement('img'));
 				guide.className    = 'opticm-print-guide';
 				guide.alt          = '';
-				guide.style.left   = (canvasBounds.left - bounds.left) + 'px';
-				guide.style.width  = canvasBounds.width + 'px';
-				guide.style.height = (end - start) / scale + 'px';
+				guide.style.left   = (canvasBounds.left - bounds.left) / view.scaleX + 'px';
+				guide.style.width  = canvasBounds.width / view.scaleX + 'px';
+				guide.style.height = (end - start) / scale / view.scaleY + 'px';
 				guide.src          = strip.toDataURL();
 			}
 		}

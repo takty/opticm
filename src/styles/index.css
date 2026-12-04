@@ -8,18 +8,22 @@
 @import "./variables.css";
 
 .opticm-print-code {
+	position                  : relative;
+	isolation                 : isolate;
 	print-color-adjust        : exact;
 	-webkit-print-color-adjust: exact;
 }
 
 .opticm-print-row {
-	display     : grid;
-	break-inside: avoid;
+	display              : grid;
+	grid-template-columns: calc(var(--opticm-print-gutter-width) - var(--opticm-print-edge-width))
+		var(--opticm-print-edge-width) minmax(0, 1fr);
+	break-inside         : avoid;
 }
 
 .opticm-print-line {
 	position     : relative;
-	isolation    : isolate;
+	grid-column  : 3;
 	min-height   : 1lh;
 	min-width    : 0;
 	overflow     : hidden;
@@ -31,19 +35,42 @@
 	user-select: none;
 }
 
-.opticm-print-ruler {
+.opticm-print-rulers,
+.opticm-print-gutter-edge {
 	position      : absolute;
 	inset-block   : 0;
-	z-index       : -1;
 	pointer-events: none;
+}
+
+.opticm-print-rulers {
+	inset-inline-start: var(--opticm-print-gutter-width);
+	inset-inline-end  : 0;
+	overflow          : hidden;
+	z-index           : 0;
+}
+
+.opticm-print-gutter-edge {
+	inset-inline-start: calc(var(--opticm-print-gutter-width) - var(--opticm-print-edge-width));
+	width             : var(--opticm-print-edge-width);
+	z-index           : 1;
+}
+
+.opticm-print-ruler {
+	position   : absolute;
+	inset-block: 0;
 }
 
 .opticm-print-guide {
 	position      : absolute;
 	top           : 0;
-	z-index       : -1;
+	z-index       : 2;
 	max-width     : none;
 	pointer-events: none;
+}
+
+.opticm-print-text {
+	position: relative;
+	z-index : 3;
 }
 
 .opticm.opticm-auto-height {

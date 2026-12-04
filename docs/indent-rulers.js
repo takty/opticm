@@ -342,15 +342,15 @@ var rulerPlugin = ViewPlugin2.fromClass(class {
     const frame = scroller.getBoundingClientRect();
     const content = view.contentDOM.getBoundingClientRect();
     const line = view.contentDOM.querySelector(".cm-line");
-    const lineStart = line ? line.getBoundingClientRect().left + parseFloat(view.dom.ownerDocument.defaultView.getComputedStyle(line).paddingLeft) : content.left;
+    const lineStart = line ? line.getBoundingClientRect().left + parseFloat(view.dom.ownerDocument.defaultView.getComputedStyle(line).paddingLeft) * view.scaleX : content.left;
     const left = Math.max(frame.left, content.left);
     return {
-      left: left - root.left,
-      top: frame.top - root.top,
-      width: Math.max(0, Math.min(view.defaultCharacterWidth * 64, frame.left + scroller.clientWidth - left)),
+      left: (left - root.left) / view.scaleX,
+      top: (frame.top - root.top) / view.scaleY,
+      width: Math.max(0, Math.min(view.defaultCharacterWidth * 64, frame.left + scroller.clientWidth * view.scaleX - left)) / view.scaleX,
       height: scroller.clientHeight,
-      rulerX: lineStart - left,
-      charWidth: view.defaultCharacterWidth
+      rulerX: (lineStart - left) / view.scaleX,
+      charWidth: view.defaultCharacterWidth / view.scaleX
     };
   }
   write(data) {

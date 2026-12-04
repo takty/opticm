@@ -311,6 +311,185 @@ try {
 			throw new Error('Built docs check failed: ' + JSON.stringify(docs));
 		}
 		console.log('Built docs passed: one editor, worker, read-only, recreate, default font, subdirectory URLs.');
+		const printPaint = await send('Runtime.evaluate', {
+			expression: `(async () => {
+				const { createViewer } = await import('./viewer.min.js');
+				const host = document.createElement('div');
+				host.style.cssText = 'position:fixed;left:0;top:0;width:400px;height:200px;visibility:hidden';
+				document.body.append(host);
+				const viewer = await createViewer(host, {
+					value: '\\nfunction f() {\\n\\n\\n\\n\\n\\n\\n\\n}', lineNumbers: 'function',
+					structureHighlight: false, declarationHighlight: false, referenceHighlight: false,
+				});
+				const block = await viewer.createPrintBlock({ width: 400 });
+				block.style.cssText += ';position:fixed;left:20px;top:20px;width:400px;background:white;z-index:9999';
+				document.body.append(block);
+				const ruler = block.querySelector('.opticm-print-ruler');
+				const edge = block.querySelector('.opticm-print-gutter-edge');
+				ruler.style.borderLeft = '2px dashed rgb(0, 0, 0)';
+				block.querySelector('.opticm-print-line').style.backgroundColor = 'rgb(0, 255, 0)';
+				edge.style.backgroundColor = 'white';
+				edge.style.backgroundImage = 'repeating-linear-gradient(135deg, transparent 0px, transparent 4px, rgb(255, 0, 255) 4px, rgb(255, 0, 255) 8px)';
+				const referenceBackground = document.createElement('div');
+				referenceBackground.style.cssText = 'position:fixed;left:520px;top:20px;width:400px;z-index:9998;background:white';
+				referenceBackground.style.height = block.getBoundingClientRect().height + 'px';
+				document.body.append(referenceBackground);
+				const reference = element => {
+					const rect = element.getBoundingClientRect();
+					const copy = document.createElement('div');
+					copy.style.cssText = 'position:fixed;z-index:9999;box-sizing:border-box';
+					copy.style.left = rect.left + 500 + 'px';
+					copy.style.top = rect.top + 'px';
+					copy.style.width = rect.width + 'px';
+					copy.style.height = rect.height + 'px';
+					copy.style.backgroundColor = element.style.backgroundColor;
+					copy.style.backgroundImage = element.style.backgroundImage;
+					copy.style.borderLeft = element.style.borderLeft;
+					document.body.append(copy);
+					return copy;
+				};
+				const rulerReference = reference(ruler);
+				const edgeReference = reference(edge);
+				const rulerRect = ruler.getBoundingClientRect();
+				const edgeRect = edge.getBoundingClientRect();
+				const rows = block.querySelectorAll('.opticm-print-row');
+				const top = Math.ceil(rows[2].getBoundingClientRect().top);
+				const bottom = Math.floor(rows[rows.length - 1].getBoundingClientRect().top);
+				window.printPaintTest = { viewer, host, block, rulerReference, edgeReference, referenceBackground };
+				return {
+					top, bottom,
+					highlightTop: Math.ceil(rows[0].getBoundingClientRect().top),
+					highlightBottom: Math.floor(rows[0].getBoundingClientRect().bottom),
+					ruler: [Math.floor(rulerRect.left), Math.ceil(rulerRect.right)],
+					edge: [Math.floor(edgeRect.left), Math.ceil(edgeRect.right)],
+				};
+			})()`,
+			awaitPromise: true,
+			returnByValue: true,
+		}, sessionId);
+		if (printPaint.exceptionDetails || !printPaint.result?.value?.bottom) {
+			throw new Error('Print paint setup failed: ' + JSON.stringify(printPaint));
+		}
+		const printCapture = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
+		const printPixels = await send('Runtime.evaluate', {
+			expression: `(async () => {
+				const image = new Image();
+				image.src = 'data:image/png;base64,${printCapture.data}';
+				await image.decode();
+				const canvas = document.createElement('canvas');
+				canvas.width = image.width; canvas.height = image.height;
+				const context = canvas.getContext('2d');
+				context.drawImage(image, 0, 0);
+				const pixels = context.getImageData(0, 0, image.width, image.height).data;
+				const { top, bottom, highlightTop, highlightBottom, ruler, edge } = ${JSON.stringify(printPaint.result.value)};
+				for (const [left, right] of [ruler, edge]) {
+					for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) {
+						const a = (y * image.width + x) * 4, b = a + 500 * 4;
+						for (let c = 0; c < 3; c++) if (Math.abs(pixels[a + c] - pixels[b + c]) > 2) {
+							return { x, y, actual: [...pixels.slice(a, a + 3)], reference: [...pixels.slice(b, b + 3)] };
+						}
+					}
+				}
+				let highlightedRuler = false;
+				for (let y = highlightTop; y < highlightBottom; y++) for (let x = ruler[0]; x < ruler[1]; x++) {
+					const a = (y * image.width + x) * 4, b = a + 500 * 4;
+					if (pixels[b] < 20 && pixels[b + 1] < 20 && pixels[b + 2] < 20 &&
+						pixels[a] < 20 && pixels[a + 1] > 230 && pixels[a + 2] < 20) highlightedRuler = true;
+				}
+				if (!highlightedRuler) return { error: 'line background did not paint over the ruler' };
+				return null;
+			})()`,
+			awaitPromise: true,
+			returnByValue: true,
+		}, sessionId);
+		await send('Runtime.evaluate', {
+			expression: `{
+				const t = window.printPaintTest;
+				t.viewer.destroy(); t.host.remove(); t.block.remove(); t.rulerReference.remove(); t.edgeReference.remove(); t.referenceBackground.remove();
+				delete window.printPaintTest;
+			}`,
+		}, sessionId);
+		if (printPixels.exceptionDetails || printPixels.result?.value) {
+			throw new Error('Print ruler or gutter pattern differs from a continuous reference: ' + JSON.stringify(printPixels));
+		}
+		console.log('Print rulers and patterned gutter match continuous reference rendering across line boundaries.');
+		const scrollPaint = await send('Runtime.evaluate', {
+			expression: `(async () => {
+				const { createViewer } = await import('./viewer.min.js');
+				const host = document.createElement('div');
+				host.style.cssText = 'position:fixed;left:20px;top:20px;width:400px;height:160px;z-index:9999';
+				document.body.append(host);
+				const viewer = await createViewer(host, {
+					value: 'function f() { ' + 'x'.repeat(120) + ' }', lineNumbers: 'function',
+					structureHighlight: false, declarationHighlight: false, referenceHighlight: false,
+				});
+				const root = host.querySelector('.opticm');
+				root.style.setProperty('--opticm-indent-ruler-color', '#ff00ff');
+				root.style.setProperty('--opticm-indent-ruler-width', '4px');
+				root.style.setProperty('--opticm-indent-ruler-style', 'solid');
+				viewer.refresh();
+				await new Promise(resolve => setTimeout(resolve, 200));
+				const scroller = host.querySelector('.cm-scroller');
+				const gutter = host.querySelector('.cm-gutters');
+				const rule = host.querySelector('.cm-opticm-rulers span');
+				const gutterRect = gutter.getBoundingClientRect();
+				scroller.scrollLeft = rule.getBoundingClientRect().left - (gutterRect.left + gutterRect.width / 2);
+				await new Promise(resolve => setTimeout(resolve, 200));
+				const ruleRect = rule.getBoundingClientRect();
+				if (!(scroller.scrollLeft > 0 && ruleRect.left >= gutterRect.left && ruleRect.right <= gutterRect.right)) {
+					throw new Error('First ruler did not scroll into the line-number gutter');
+				}
+				const overlay = host.querySelector('.cm-ruler-overlay');
+				overlay.style.visibility = 'hidden';
+				window.scrollPaintTest = { viewer, host, overlay };
+				return {
+					left: Math.ceil(gutterRect.left), right: Math.floor(gutterRect.right),
+					top: Math.ceil(gutterRect.top), bottom: Math.floor(gutterRect.bottom),
+					contentRight: Math.floor(scroller.getBoundingClientRect().right),
+				};
+			})()`,
+			awaitPromise: true,
+			returnByValue: true,
+		}, sessionId);
+		if (scrollPaint.exceptionDetails || !scrollPaint.result?.value?.right) {
+			throw new Error('Horizontal ruler paint setup failed: ' + JSON.stringify(scrollPaint));
+		}
+		const hiddenRulers = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
+		await send('Runtime.evaluate', { expression: `window.scrollPaintTest.overlay.style.visibility = ''` }, sessionId);
+		const visibleRulers = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
+		const scrollPixels = await send('Runtime.evaluate', {
+			expression: `(async () => {
+				const read = async data => {
+					const image = new Image(); image.src = 'data:image/png;base64,' + data; await image.decode();
+					const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
+					const context = canvas.getContext('2d'); context.drawImage(image, 0, 0);
+					return { width: image.width, data: context.getImageData(0, 0, image.width, image.height).data };
+				};
+				const before = await read('${hiddenRulers.data}'), after = await read('${visibleRulers.data}');
+				const { left, right, top, bottom, contentRight } = ${JSON.stringify(scrollPaint.result.value)};
+				let gutterChanges = 0, contentChanges = 0;
+				for (let y = top; y < bottom; y++) for (let x = left; x < contentRight; x++) {
+					const i = (y * before.width + x) * 4;
+					if (before.data[i] !== after.data[i] || before.data[i + 1] !== after.data[i + 1] || before.data[i + 2] !== after.data[i + 2]) {
+						if (x < right) gutterChanges++; else contentChanges++;
+					}
+				}
+				return { gutterChanges, contentChanges };
+			})()`,
+			awaitPromise: true,
+			returnByValue: true,
+		}, sessionId);
+		await send('Runtime.evaluate', {
+			expression: `{
+				const t = window.scrollPaintTest;
+				t.viewer.destroy(); t.host.remove(); delete window.scrollPaintTest;
+			}`,
+		}, sessionId);
+		if (scrollPixels.exceptionDetails || scrollPixels.result?.value?.gutterChanges !== 0 ||
+			!scrollPixels.result?.value?.contentChanges) {
+			throw new Error('Scrolled rulers must remain visible over code but behind the gutter: ' + JSON.stringify(scrollPixels));
+		}
+		console.log('Horizontally scrolled rulers remain visible over code and hidden behind the gutter.');
 		const bracketSetup = await send('Runtime.evaluate', {
 			expression: `(async () => {
 				const host = document.createElement('div');
