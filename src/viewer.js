@@ -33,6 +33,7 @@ const DEFAULT_SETTINGS = {
 	lineNumberStart     : 1,
 	rulers              : true,
 	lineWrapping        : false,
+	autoHeight          : false,
 };
 
 function displayExtensions(codeLanguage, settings) {
@@ -42,7 +43,7 @@ function displayExtensions(codeLanguage, settings) {
 			throw new TypeError(`Invalid viewer setting: ${key}`);
 		}
 	}
-	const { colorScheme, lineNumbers, lineWrapping, ...displaySettings } = settings;
+	const { colorScheme, lineNumbers, lineWrapping, autoHeight, ...displaySettings } = settings;
 	validateColorScheme(colorScheme);
 	return [
 		createDisplayExtensions({
@@ -53,9 +54,12 @@ function displayExtensions(codeLanguage, settings) {
 	];
 }
 
-export async function createViewer(container, { value = '', codeLanguage = 'javascript', javaAnalysis, ...options } = {}) {
-	if (!container || container.nodeType !== 1 || container.ownerDocument !== document) {
-		throw new TypeError('A container in the current document is required');
+export async function createViewer(container, { value = '', codeLanguage = 'javascript', javaAnalysis, signal, ...options } = {}) {
+	signal?.throwIfAborted();
+	const targetDocument = container?.ownerDocument;
+	const hostWindow = targetDocument?.defaultView;
+	if (container?.nodeType !== 1 || !hostWindow || hostWindow.closed) {
+		throw new TypeError('A container in a live window is required');
 	}
 	if (container.childNodes.length) throw new Error('Container must be empty and unoccupied');
 	if (codeLanguage !== null && !Object.hasOwn(LANGUAGES, codeLanguage)) {
@@ -66,9 +70,11 @@ export async function createViewer(container, { value = '', codeLanguage = 'java
 	let settings = { ...DEFAULT_SETTINGS, ...options };
 	const display     = new Compartment();
 	const extensions  = displayExtensions(codeLanguage, settings);
-	const root        = document.createElement('div');
+	const root        = targetDocument.createElement('div');
 	root.className    = 'opticm';
+	root.classList.toggle('opticm-auto-height', settings.autoHeight);
 	const colorScheme = createColorScheme(root);
+	const initialization = new AbortController();
 	container.append(root);
 	let view;
 	let analyzer;
@@ -97,13 +103,25 @@ export async function createViewer(container, { value = '', codeLanguage = 'java
 		if (destroyed) return;
 
 		destroyed = true;
+		initialization.abort(new Error('Viewer destroyed'));
+		hostWindow.removeEventListener('pagehide', onPageHide);
 		colorScheme.destroy();
 		analyzer?.destroy();
 		view?.destroy();
 		root.remove();
 	}
 
+	function onPageHide(event) {
+		if (!event.persisted) destroy();
+	}
+
+	function onAbort() {
+		initialization.abort(signal.reason);
+		destroy();
+	}
+
 	try {
+		signal?.addEventListener('abort', onAbort, { once: true });
 		const languageExtensions = codeLanguage === null ? [] : LANGUAGES[codeLanguage];
 		view = new EditorView({
 			doc: value,
@@ -120,11 +138,18 @@ export async function createViewer(container, { value = '', codeLanguage = 'java
 				display.of(extensions),
 			],
 		});
+		if (hostWindow !== globalThis.window) hostWindow.addEventListener('pagehide', onPageHide);
 		colorScheme.set(view, settings.colorScheme);
 		if (codeLanguage !== null) {
-			analyzer = await createAnalyzer({ ...(codeLanguage === 'java' ? javaAnalysis : {}), codeLanguage });
+			const readyAnalyzer = await createAnalyzer({
+				...(codeLanguage === 'java' ? javaAnalysis : {}), codeLanguage, signal: initialization.signal,
+			});
+			if (destroyed) readyAnalyzer.destroy();
+			initialization.signal.throwIfAborted();
+			analyzer = readyAnalyzer;
 			await analyze();
 		}
+		initialization.signal.throwIfAborted();
 		return {
 			getValue() {
 				assertAlive();
@@ -145,6 +170,10 @@ export async function createViewer(container, { value = '', codeLanguage = 'java
 				const next = { ...settings, ...patch };
 				view.dispatch({ effects: display.reconfigure(displayExtensions(codeLanguage, next)) });
 				colorScheme.set(view, next.colorScheme);
+				if (settings.autoHeight !== next.autoHeight) {
+					root.classList.toggle('opticm-auto-height', next.autoHeight);
+					view.requestMeasure();
+				}
 				settings = next;
 			},
 			setHighlightedLines(lines) {
@@ -166,5 +195,7 @@ export async function createViewer(container, { value = '', codeLanguage = 'java
 	} catch (error) {
 		destroy();
 		throw error;
+	} finally {
+		signal?.removeEventListener('abort', onAbort);
 	}
 }

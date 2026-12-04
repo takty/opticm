@@ -20,6 +20,34 @@ async function read(name, path) {
 	return readFile(join(resolvePackageDir(name), path), 'utf8');
 }
 
+const codeMirrorHostWindow = {
+	name: 'codemirror-host-window',
+	setup(build) {
+		build.onLoad({ filter: /[\\/]@codemirror[\\/]view[\\/]dist[\\/]index\.js$/ }, async ({ path }) => {
+			let contents = (await readFile(path, 'utf8')).replace(/\r\n/g, '\n');
+			// CodeMirror uses its own view's window in many places, but these paths
+			// still use the importing window. Bind observers and initial layout to the host.
+			for (const [original, replacement] of [
+				['class DOMObserver {\n    constructor(view) {',
+					'class DOMObserver {\n    constructor(view) {\n        const { document, MutationObserver, ResizeObserver, IntersectionObserver } = view.win;'],
+				['if (window.matchMedia)\n            this.printQuery = window.matchMedia("print");',
+					'if (view.win !== window)\n            this.printQuery = view.win.matchMedia?.("print");\n        else if (window.matchMedia)\n            this.printQuery = window.matchMedia("print");'],
+				['constructor(config = {}) {\n        var _a;\n        this.plugins = [];',
+					'constructor(config = {}) {\n        const document = config.parent?.ownerDocument || config.root?.ownerDocument || config.root || globalThis.document;\n        var _a;\n        this.plugins = [];'],
+				['right: window.innerWidth, top: 0, bottom: 0',
+					'right: view.win.innerWidth, top: 0, bottom: 0'],
+				['let style = window.getComputedStyle(parent);', 'let style = win.getComputedStyle(parent);'],
+				['dom = view.contentDOM, style = window.getComputedStyle(dom);',
+					'dom = view.contentDOM, style = view.win.getComputedStyle(dom);'],
+			]) {
+				if (!contents.includes(original)) throw new Error('CodeMirror host-window patch needs updating: ' + original);
+				contents = contents.replace(original, replacement);
+			}
+			return { contents, loader: 'js' };
+		});
+	},
+};
+
 async function buildLibraries() {
 	// Wrap the upstream browser builds in lexical scopes; no globals are installed on window.
 	const wrap = (code, result = '') => `(function(module,exports,define,globalThis,require){\n${code}\n${result}\n}).call(scope,undefined,undefined,undefined,scope,undefined);\n`;
@@ -76,6 +104,7 @@ async function buildJavaScript() {
 		platform     : 'browser',
 		target       : 'es2022',
 		legalComments: 'inline',
+		plugins      : [codeMirrorHostWindow],
 	});
 	await bundle({
 		entryPoints: {

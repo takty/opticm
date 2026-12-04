@@ -35,9 +35,21 @@ export function createAnalysisClient(codeLanguage, { createWorker, treeSitterWas
 	return client;
 }
 
-export async function createAnalyzer({ codeLanguage = 'javascript', ...options } = {}) {
+export async function createAnalyzer({ codeLanguage = 'javascript', signal, ...options } = {}) {
+	signal?.throwIfAborted();
 	const client = createAnalysisClient(codeLanguage, options);
-	await client.ready;
+	const abort = () => client.destroy();
+	signal?.addEventListener('abort', abort, { once: true });
+	if (signal?.aborted) abort();
+	try {
+		await client.ready;
+		signal?.throwIfAborted();
+	} catch (error) {
+		signal?.throwIfAborted();
+		throw error;
+	} finally {
+		signal?.removeEventListener('abort', abort);
+	}
 	let nextVersion = 0;
 	return {
 		async analyze(text) {

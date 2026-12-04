@@ -1855,6 +1855,136 @@ try {
 		jsHost.remove();
 		javaHost.remove();
 	}
+	const popup = window.open('about:blank', '_blank', 'popup,width=520,height=360');
+	assert(popup, 'the browser opens a same-origin popup for Viewer tests');
+	let popupViewer;
+	try {
+		const doc = popup.document;
+		const stylesheet = doc.createElement('link');
+		stylesheet.rel = 'stylesheet';
+		stylesheet.href = new URL('../dist/opticm.min.css', import.meta.url).href;
+		const loaded = new Promise((resolve, reject) => {
+			stylesheet.onload = resolve;
+			stylesheet.onerror = reject;
+		});
+		doc.head.append(stylesheet);
+		await loaded;
+		const host = doc.body.appendChild(doc.createElement('div'));
+		host.style.height = '200px';
+		const queries = [];
+		const matchMedia = popup.matchMedia.bind(popup);
+		popup.matchMedia = query => {
+			queries.push(query);
+			return matchMedia(query);
+		};
+		for (const [create, codeLanguage, value] of [
+			[createViewer, 'javascript', 'function run() {\n  return 1;\n}'],
+			[createStandaloneViewer, 'java', 'class Example {\n  int run() { return 1; }\n}'],
+		]) {
+			queries.length = 0;
+			popupViewer = await create(host, { codeLanguage, value, colorScheme: 'auto' });
+			const content = host.querySelector('.cm-content');
+			assert(content.ownerDocument === doc &&
+				queries.includes('print') && queries.includes('(prefers-color-scheme: dark)') &&
+				host.querySelector('.cm-syntax-keyword') && host.querySelector('.cm-opticm-rulers'),
+				`${codeLanguage}: Viewer renders in the popup and uses its media queries`);
+			content.focus();
+			press(host, 'a', mod);
+			assert(doc.getSelection().toString() === value, `${codeLanguage}: Viewer selects text in the popup`);
+
+			await popupViewer.setValue(value.replace('return 1', 'return 2'));
+			popupViewer.setSettings({ colorScheme: 'dark', lineNumberStart: 10 });
+			popupViewer.setHighlightedLines([1]);
+			popupViewer.refresh();
+			const print = await popupViewer.createPrintBlock();
+			assert(print.ownerDocument === doc &&
+				print.querySelector('.opticm-print-number')?.textContent === '10' &&
+				print.querySelector('.opticm-print-text')?.textContent &&
+				print.textContent.includes('return 2') &&
+				host.firstElementChild.dataset.opticmColorScheme === 'dark',
+				`${codeLanguage}: popup Viewer updates settings and generates print HTML in its own document`);
+			if (codeLanguage === 'javascript') {
+				popupViewer.destroy();
+				assert(!host.childNodes.length, 'destroy removes a Viewer mounted in a popup');
+			}
+		}
+		popup.close();
+		await waitFor(() => {
+			try {
+				popupViewer.getValue();
+				return false;
+			} catch (error) {
+				return error.message === 'Viewer destroyed';
+			}
+		}, 'closing the popup destroys its Viewer');
+		assert(!host.childNodes.length, 'closing the popup removes the Viewer automatically');
+	} finally {
+		popupViewer?.destroy();
+		popup.close();
+	}
+	const sizingHost = document.createElement('div');
+	Object.assign(sizingHost.style, { height: '120px', width: '230px' });
+	document.body.append(sizingHost);
+	let sizingViewer;
+	try {
+		const lifetime = new AbortController();
+		sizingViewer = await createStandaloneViewer(sizingHost, {
+			codeLanguage: null, value: 'short', autoHeight: true, lineWrapping: true, signal: lifetime.signal,
+		});
+		const liveEditor = sizingHost.querySelector('.cm-editor');
+		const shortHeight = liveEditor.getBoundingClientRect().height;
+		await sizingViewer.setValue('wrapped text '.repeat(25) + '\nsecond line');
+		await waitFor(() => liveEditor.getBoundingClientRect().height > 120,
+			'auto-height Viewer grows beyond the container for wrapped code');
+		await sizingViewer.setValue('short');
+		await waitFor(() => liveEditor.getBoundingClientRect().height === shortHeight,
+			'auto-height Viewer shrinks when source is shortened');
+		sizingViewer.setSettings({ autoHeight: false });
+		assert(shortHeight > 0 && shortHeight < 120 && liveEditor.getBoundingClientRect().height === 120,
+			'Viewer can switch from content height back to container height');
+		sizingViewer.setSettings({ autoHeight: true });
+		lifetime.abort();
+		assert(liveEditor.getBoundingClientRect().height === shortHeight && sizingViewer.getValue() === 'short',
+			'Viewer restores content height and ignores its initialization signal after creation');
+	} finally {
+		sizingViewer?.destroy();
+		sizingHost.remove();
+	}
+
+	const abortHost = document.body.appendChild(document.createElement('div'));
+	try {
+		for (const phase of ['before mount', 'worker startup', 'first analysis']) {
+			const controller = new AbortController();
+			const reason = new Error('Cancel ' + phase);
+			let started = 0;
+			let terminated = 0;
+			let requested = false;
+			const worker = {
+				postMessage(message) {
+					if (message.type !== 'initialize') requested = true;
+				},
+				terminate() { terminated++; },
+			};
+			if (phase === 'before mount') controller.abort(reason);
+			const pending = createStandaloneViewer(abortHost, {
+				codeLanguage: 'java',
+				value: 'class Example {}',
+				signal: controller.signal,
+				javaAnalysis: { createWorker: () => { started++; return worker; } },
+			}).then(() => false, error => error === reason);
+			if (phase === 'first analysis') {
+				worker.onmessage({ data: { ready: true } });
+				await waitFor(() => requested, 'the first analysis is pending');
+			}
+			controller.abort(reason);
+			const expectedWorker = phase === 'before mount' ? 0 : 1;
+			assert(await pending && !abortHost.childNodes.length &&
+				started === expectedWorker && terminated === expectedWorker,
+				`Viewer aborts during ${phase}, preserves the reason, and cleans up resources`);
+		}
+	} finally {
+		abortHost.remove();
+	}
 	await checkResourceCleanup();
 	window.testResult = { passed: true, results };
 } catch (error) {

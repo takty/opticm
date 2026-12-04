@@ -31,7 +31,7 @@ const name = browser.toLowerCase().includes('msedge') ? 'edge' : 'chrome';
 const profile = resolve(here, '.profiles', name);
 await mkdir(profile, { recursive: true });
 const { port, close } = await serveBrowserFixtures();
-const child = spawn(browser, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+const child = spawn(browser, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-popup-blocking', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
 let socket;
 try {
 	const endpoint = await new Promise((resolve, reject) => {

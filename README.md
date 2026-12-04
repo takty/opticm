@@ -170,6 +170,20 @@ Mount each Viewer in its own container. Display settings, line highlights,
 and analysis requests are scoped to the instance. Call `destroy()` when
 removing a Viewer, including when a source update is still in progress.
 
+`createViewer(container, { signal })` accepts an `AbortSignal` for initialization.
+Aborting before it resolves rejects with the signal's reason and removes the
+Viewer and its Worker. After it resolves, use `destroy()` to remove the Viewer.
+
+Set `autoHeight: true` to size the Viewer to the code, including wrapped lines.
+It is available at creation and through `setSettings({ autoHeight: true })`.
+The default, `false`, fills the container height.
+
+A Viewer can also mount in an empty container in a same-origin popup or
+iframe. Load `opticm.min.css` in that document and pass its container
+directly to `createViewer()`. The Viewer uses the host window's layout and
+system color preference. It is automatically destroyed when a separate host
+document is unloaded.
+
 `await viewer.createPrintBlock({ width })` returns a detached HTML element for
 printing. It includes the complete, selectable source, current syntax colors,
 line numbers, line highlights, indentation rulers, the gutter edge, and images

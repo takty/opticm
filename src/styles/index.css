@@ -46,6 +46,17 @@
 	pointer-events: none;
 }
 
+.opticm.opticm-auto-height {
+	height: auto;
+
+	> .cm-editor {
+		height: auto;
+		max-height: none;
+
+		> .cm-scroller { height: auto; }
+	}
+}
+
 .opticm {
 	position : relative;
 	width    : 100%;
