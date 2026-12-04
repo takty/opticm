@@ -59,7 +59,7 @@
 	"devDependencies": {
 		"esbuild": "^0.28.2",
 		"klales": "github:takty/klales",
-		"vite": "^8.4.0"
+		"vite": "^8.4.1"
 	},
 	"packageManager": "yarn@4.19.0"
 }
