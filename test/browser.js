@@ -30,6 +30,77 @@ const waitFor = async (predicate, message) => {
 	throw new Error(message);
 };
 
+async function checkDetachedStructureViewer(host) {
+	const root = host.querySelector('.cm-editor');
+	const canvas = root.querySelector('.code-structure-view');
+	const view = root.querySelector('.cm-content').cmTile.root.view;
+	const property = '--opticm-structure-range-padding';
+	const errors = [];
+	const originalError = console.error;
+	console.error = (...args) => errors.push(args);
+	try {
+		await waitFor(() => canvas.width && canvas.height && canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+			.data.some((value, index) => index % 4 === 3 && value > 0), 'Java Viewer guides were not painted');
+		const original = canvas.toDataURL();
+		const originalWidth = canvas.width;
+		const measure = () => {
+			view.scrollDOM.dispatchEvent(new Event('scroll'));
+			view.measure();
+		};
+
+		host.remove();
+		measure();
+		assert(errors.length === 0 && canvas.toDataURL() === original, 'Detached Java Viewer skips structure measurement');
+
+		// Reattach in the same task so size and intersection observers can miss the removal.
+		root.style.setProperty(property, '-2');
+		document.body.append(host);
+		await waitFor(() => canvas.toDataURL() !== original, 'Java Viewer guides did not repaint after reattachment');
+		assert(canvas.width === originalWidth, 'Reattached Java Viewer applies a valid CSS override at the same width');
+		// Compare a stable viewport with a scroll change that would trigger a second read.
+		for (const moved of [false, true]) {
+			const before = canvas.toDataURL();
+			root.style.setProperty(property, moved ? '-4' : '-3');
+			measure();
+			if (moved) {
+				const scrollTop = view.scrollDOM.scrollTop;
+				Object.defineProperty(view.scrollDOM, 'scrollTop', {
+					configurable: true,
+					get() {
+						host.remove();
+						return scrollTop + 1;
+					},
+				});
+			} else {
+				host.remove();
+			}
+			await Promise.resolve();
+			if (moved) delete view.scrollDOM.scrollTop;
+			assert(errors.length === 0 && canvas.toDataURL() === before,
+				'Java Viewer skips a queued draw after detachment' + (moved ? ' with a changed scroll position' : ''));
+			document.body.append(host);
+			await waitFor(() => canvas.toDataURL() !== before, 'Skipped Java Viewer draw did not recover after reattachment');
+		}
+
+		host.style.width = '360px';
+		await waitFor(() => canvas.width !== originalWidth, 'Reattached Java Viewer guides did not follow the new width');
+		const contentInset = Math.max(0, view.contentDOM.getBoundingClientRect().left - view.scrollDOM.getBoundingClientRect().left);
+		assert(canvas.width === Math.round((view.scrollDOM.clientWidth - contentInset) * devicePixelRatio),
+			'Java Viewer guides match the resized viewport');
+
+		root.style.setProperty(property, 'invalid');
+		measure();
+		assert(errors.length === 1 && errors[0].some(error => error instanceof TypeError && error.message.includes(property)),
+			'Connected Java Viewer reports invalid structure CSS');
+	} finally {
+		delete view.scrollDOM.scrollTop;
+		console.error = originalError;
+		root.style.removeProperty(property);
+		host.style.removeProperty('width');
+		if (!host.isConnected) document.body.append(host);
+	}
+}
+
 async function checkWheelAdjustments() {
 	const host = document.createElement('div');
 	host.className = 'host';
@@ -1664,6 +1735,7 @@ try {
 		let viewer, editor;
 		try {
 			viewer = await createViewer(viewerHost, { codeLanguage, value, lineNumbers: 'function', lineNumberStart: 90 });
+			if (codeLanguage === 'java') await checkDetachedStructureViewer(viewerHost);
 			editor = await createEditor(editorHost, { codeLanguage, value, functionLineNumbers: true, lineNumberStart: 90 });
 			const tokenColors = host => [...host.querySelectorAll('.cm-syntax-keyword, .cm-syntax-local-reference')]
 				.map(token => [token.textContent, getComputedStyle(token).color]);

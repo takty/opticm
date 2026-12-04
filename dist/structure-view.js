@@ -402,6 +402,9 @@ var structurePlugin = ViewPlugin2.fromClass(class {
     };
     this.onScroll = () => this.refresh();
     view.scrollDOM.addEventListener("scroll", this.onScroll, { passive: true });
+    const ResizeObserver = document.defaultView.ResizeObserver;
+    this.resizeObserver = ResizeObserver ? new ResizeObserver(this.onScroll) : null;
+    this.resizeObserver?.observe(view.scrollDOM);
     this.refresh();
   }
   update(update) {
@@ -415,7 +418,25 @@ var structurePlugin = ViewPlugin2.fromClass(class {
   refresh() {
     this.view.requestMeasure(this.measure);
   }
+  checkConnection() {
+    const { dom, root } = this.view;
+    if (dom.isConnected) return true;
+    if (this.reconnectObserver) return false;
+    const document = dom.ownerDocument;
+    const observer = new document.defaultView.MutationObserver(() => {
+      if (!dom.isConnected) return;
+      observer.disconnect();
+      this.reconnectObserver = null;
+      this.refresh();
+    });
+    const options = { childList: true, subtree: true };
+    observer.observe(document, options);
+    if (root !== document) observer.observe(root, options);
+    this.reconnectObserver = observer;
+    return false;
+  }
   read(view) {
+    if (!this.checkConnection()) return null;
     const root = view.dom.getBoundingClientRect();
     const scroller = view.scrollDOM;
     const frame = scroller.getBoundingClientRect();
@@ -452,6 +473,7 @@ var structurePlugin = ViewPlugin2.fromClass(class {
     };
   }
   queueDraw(data) {
+    if (data === null) return;
     const alreadyQueued = this.pendingDraw !== null;
     this.pendingDraw = data;
     if (alreadyQueued) return;
@@ -460,11 +482,13 @@ var structurePlugin = ViewPlugin2.fromClass(class {
       this.pendingDraw = null;
       if (pending === null) return;
       const { view } = this;
+      if (!this.checkConnection()) return;
       const { scrollTop, scrollLeft } = view.scrollDOM;
       const { viewport } = view;
       const moved = pending.scrollTop !== scrollTop || pending.scrollLeft !== scrollLeft || pending.viewport.from !== viewport.from || pending.viewport.to !== viewport.to;
       try {
-        this.write(moved ? this.read(view) : pending);
+        const drawing = moved ? this.read(view) : pending;
+        if (drawing !== null && this.checkConnection()) this.write(drawing);
       } catch (error) {
         logException(view.state, error);
       }
@@ -514,6 +538,8 @@ var structurePlugin = ViewPlugin2.fromClass(class {
   }
   destroy() {
     this.pendingDraw = null;
+    this.reconnectObserver?.disconnect();
+    this.resizeObserver?.disconnect();
     this.view.scrollDOM.removeEventListener("scroll", this.onScroll);
     this.overlay.remove();
   }

@@ -93,11 +93,11 @@ export function createCommonAnalysis(data) {
 		Object.freeze(ranges);
 	}
 	return Object.freeze({
-		version     : data.version,
-		sourceLength: data.sourceLength,
-		complete    : data.complete,
+		version       : data.version,
+		sourceLength  : data.sourceLength,
+		complete      : data.complete,
 		syntaxComplete: data.syntaxComplete !== false,
-		stale       : data.stale === true,
+		stale         : data.stale === true,
 		structures,
 		declarations,
 		syntax,
