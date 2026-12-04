@@ -14,6 +14,7 @@ yarn dev
 
 Open the URL printed at startup to try an English-language editor and its controls.
 The buttons belong to the example application, not to the component.
+Choose **Preview print layout** to see the current code as static, printable HTML.
 `yarn build` generates `dist/` and `docs/`. Serve the entire `dist/` directory over HTTP or HTTPS to use the component without a consumer-side build.
 Serve the modules and worker from the same origin as the consuming page.
 Keep `dist/` in version control so Git dependencies receive the built component.
@@ -168,6 +169,16 @@ removes the viewer and terminates its analysis worker.
 Mount each Viewer in its own container. Display settings, line highlights,
 and analysis requests are scoped to the instance. Call `destroy()` when
 removing a Viewer, including when a source update is still in progress.
+
+`await viewer.createPrintBlock({ width })` returns a detached HTML element for
+printing. It includes the complete, selectable source, current syntax colors,
+line numbers, line highlights, indentation rulers, the gutter edge, and images
+of the structure guides. It uses
+the styles from `opticm.min.css` and remains usable after `viewer.destroy()`.
+Mount the Viewer before calling it and await any pending `setValue()` first.
+The optional `width` is the available print width in CSS pixels and defaults
+to the current Viewer width. Insert the result at that width to preserve the
+alignment of wrapped lines and guides.
 
 ### Standalone editor
 

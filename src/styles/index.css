@@ -2,10 +2,49 @@
  * Editor component layout, controls, and shared appearance
  *
  * @author Takuto Yanagida
- * @version 2026-11-28
+ * @version 2026-12-04
  */
 
 @import "./variables.css";
+
+.opticm-print-code {
+	print-color-adjust        : exact;
+	-webkit-print-color-adjust: exact;
+}
+
+.opticm-print-row {
+	display     : grid;
+	break-inside: avoid;
+}
+
+.opticm-print-line {
+	position     : relative;
+	isolation    : isolate;
+	min-height   : 1lh;
+	min-width    : 0;
+	overflow     : hidden;
+	overflow-wrap: anywhere;
+}
+
+.opticm-print-number {
+	text-align : right;
+	user-select: none;
+}
+
+.opticm-print-ruler {
+	position      : absolute;
+	inset-block   : 0;
+	z-index       : -1;
+	pointer-events: none;
+}
+
+.opticm-print-guide {
+	position      : absolute;
+	top           : 0;
+	z-index       : -1;
+	max-width     : none;
+	pointer-events: none;
+}
 
 .opticm {
 	position : relative;

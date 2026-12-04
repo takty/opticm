@@ -2,7 +2,7 @@
  * Expose a read-only code viewer with configurable display and language analysis.
  *
  * @author Takuto Yanagida
- * @version 2026-11-28
+ * @version 2026-12-04
  */
 
 import { selectAll } from '@codemirror/commands';
@@ -12,6 +12,7 @@ import { createAnalyzer } from './analyzer.js';
 import { setCommonAnalysis } from './analysis/common-analysis.js';
 import { createColorScheme, validateColorScheme } from './color-scheme.js';
 import { createDisplayExtensions, setHighlightedLines } from './display-extensions.js';
+import { createPrintBlock } from './viewer-print.js';
 import { refreshIndentRulers } from './extensions/indent-rulers/index.js';
 import { refreshStructure } from './extensions/structure-view/index.js';
 import { javaDisplayExtensions } from './lang/java/display.js';
@@ -63,10 +64,10 @@ export async function createViewer(container, { value = '', codeLanguage = 'java
 	if (typeof value !== 'string') throw new TypeError('Viewer source must be a string');
 
 	let settings = { ...DEFAULT_SETTINGS, ...options };
-	const display    = new Compartment();
-	const extensions = displayExtensions(codeLanguage, settings);
-	const root       = document.createElement('div');
-	root.className = 'opticm';
+	const display     = new Compartment();
+	const extensions  = displayExtensions(codeLanguage, settings);
+	const root        = document.createElement('div');
+	root.className    = 'opticm';
 	const colorScheme = createColorScheme(root);
 	container.append(root);
 	let view;
@@ -149,6 +150,10 @@ export async function createViewer(container, { value = '', codeLanguage = 'java
 			setHighlightedLines(lines) {
 				assertAlive();
 				view.dispatch({ effects: setHighlightedLines.of(lines) });
+			},
+			createPrintBlock(options) {
+				assertAlive();
+				return createPrintBlock(view, options);
 			},
 			refresh() {
 				assertAlive();

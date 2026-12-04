@@ -522,6 +522,27 @@ try {
 					'The unclosed Java string has one lint wave on its opening quote');
 				assert(!editor.querySelector('.cm-syntax-invalid'),
 					'Parser recovery ranges do not appear in the Java editor DOM');
+				const sourceLines = [...content.querySelectorAll('.cm-line')];
+				const editedPrefix = sourceLines.find(line => line.textContent.includes('String prefix = "Hello;'));
+				const highlighted = sourceLines.indexOf(editedPrefix);
+				document.querySelector('#highlight-lines').value = String(highlighted + 1);
+				document.querySelector('#static-line-highlighting').requestSubmit();
+				await document.querySelector('#preview-print').onclick();
+				const preview = document.querySelector('#print-preview');
+				const printedLines = [...preview.querySelectorAll('.opticm-print-text')];
+				assert(editedPrefix && !preview.hidden && printedLines[highlighted]?.textContent === editedPrefix.textContent &&
+					printedLines[highlighted].parentElement.style.backgroundImage.includes('gradient') &&
+					preview.querySelector('.opticm-print-guide')?.naturalWidth > 0 &&
+					preview.querySelector('.opticm-print-number') &&
+					getComputedStyle(preview.querySelector('.opticm-print-ruler')).borderLeftStyle === 'dashed' &&
+					preview.querySelector('.opticm-print-gutter-edge')?.getBoundingClientRect().width > 0 &&
+					document.querySelectorAll('.cm-editor').length === 1,
+					'Built docs previews edited Java source with highlights and removes the temporary Viewer');
+				document.querySelector('#extensions input[name="rulers"]').click();
+				await document.querySelector('#preview-print').onclick();
+				assert(!preview.querySelector('.opticm-print-ruler') && preview.querySelector('.opticm-print-gutter-edge'),
+					'Built docs applies the indentation guides setting to print');
+				window.scrollTo(0, 0);
 				document.querySelector('#code-language input[value="javascript"]').click();
 				for (let i = 0; i < 100 && !document.querySelector('#status').textContent.includes('Switched to javascript'); i++)
 					await new Promise(resolve => setTimeout(resolve, 20));
@@ -537,7 +558,7 @@ try {
 		if (languageSwitch.exceptionDetails || languageSwitch.result?.value !== true) {
 			throw new Error('Built docs language switch failed: ' + JSON.stringify(languageSwitch));
 		}
-		console.log('Built docs passed: switch source language and editor appearance.');
+		console.log('Built docs passed: switch source language and editor appearance, and preview edited code for print.');
 		if (process.argv.includes('--screenshot')) {
 			const capture = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
 			await writeFile(resolve(here, `${name}-example.png`), Buffer.from(capture.data, 'base64'));

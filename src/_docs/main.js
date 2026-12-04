@@ -8,7 +8,7 @@
 import 'klales/klales.min.css';
 
 // Load the distributed modules unchanged, including the analysis worker.
-const { createEditor } = await import(/* @vite-ignore */ new URL('opticm.min.js', document.baseURI).href);
+const { createEditor, createViewer } = await import(/* @vite-ignore */ new URL('opticm.min.js', document.baseURI).href);
 const status = document.querySelector('#status');
 const selectedLanguage = () => document.querySelector('input[name="language"]:checked').value;
 const selectedCodeLanguage = () => document.querySelector('input[name="code-language"]:checked').value;
@@ -16,6 +16,9 @@ const selectedColorScheme = () => document.querySelector('input[name="color-sche
 const extensionControls = document.querySelector('#extensions');
 const highlightForm = document.querySelector('#static-line-highlighting');
 const highlightInput = document.querySelector('#highlight-lines');
+const printButton = document.querySelector('#preview-print');
+const printPreview = document.querySelector('#print-preview');
+const printOutput = document.querySelector('#print-output');
 const extensionSettings = () => Object.fromEntries(
 	Array.from(extensionControls.querySelectorAll('input[type="checkbox"]'), input => [input.name, input.checked]),
 );
@@ -245,6 +248,45 @@ try {
 	document.querySelector('#analysis').onclick = async () => {
 		status.textContent = JSON.stringify(await editor.analyzeNow(), null, 2);
 	};
+	printButton.onclick = async () => {
+		if (!editor) return;
+
+		printButton.disabled = true;
+		const staging = document.createElement('div');
+		staging.className = 'print-staging';
+		staging.setAttribute('aria-hidden', 'true');
+		document.body.append(staging);
+		let viewer;
+		try {
+			const width = document.querySelector('#editor').clientWidth;
+			const {
+				syntaxHighlight, semanticHighlight, structureHighlight, declarationHighlight,
+				referenceHighlight, functionLineNumbers, rulers,
+			} = extensionSettings();
+			viewer = await createViewer(staging, {
+				value: editor.getValue(),
+				codeLanguage: activeCodeLanguage,
+				colorScheme: selectedColorScheme(),
+				syntaxHighlight, semanticHighlight, structureHighlight, declarationHighlight, referenceHighlight, rulers,
+				lineNumbers: functionLineNumbers ? 'function' : 'absolute',
+				lineWrapping: true,
+			});
+			viewer.setHighlightedLines(highlightedLines);
+			const block = await viewer.createPrintBlock({ width });
+			block.style.width = width + 'px';
+			printOutput.replaceChildren(block);
+			printPreview.hidden = false;
+			document.querySelector('#print-preview-title').focus();
+		} catch (error) {
+			status.textContent = 'Print preview failed: ' + error.message;
+			status.scrollIntoView({ block: 'nearest' });
+		} finally {
+			viewer?.destroy();
+			staging.remove();
+			printButton.disabled = false;
+		}
+	};
+	printButton.disabled = false;
 	for (const key of ['readonly', 'disabled']) {
 		document.querySelector('#' + key).onclick = () => {
 			const setting = key === 'readonly' ? 'readOnly' : key;

@@ -1678,6 +1678,30 @@ try {
 					host.querySelector('.cm-sectionNumbers .cm-function-number')?.textContent === '1'),
 				`${codeLanguage}: function numbers ignore the ordinary line-number start`,
 			);
+			viewer.setHighlightedLines([1]);
+			const print = await viewer.createPrintBlock();
+			const printedLines = [...print.querySelectorAll('.opticm-print-text')];
+			const printGuide = print.querySelector('.opticm-print-guide');
+			assert(
+				print.parentNode === null &&
+					printedLines.map(line => line.textContent).join('\n') === value &&
+					printedLines[0].querySelector('span')?.style.color === viewerColors[0][1] &&
+					print.querySelector('.opticm-print-number').textContent === '1' &&
+					printedLines[1].parentElement.style.backgroundImage !== '' &&
+					printGuide?.naturalWidth > 0 && viewerHost.childElementCount === 1,
+				`${codeLanguage}: print block preserves source, colors, function numbers, highlights, and guides`,
+			);
+			const printRuler = print.querySelector('.opticm-print-ruler');
+			const printEdge = print.querySelector('.opticm-print-gutter-edge');
+			const liveRuler = viewerHost.querySelector('.cm-opticm-rulers > span');
+			const liveEdge = getComputedStyle(viewerHost.querySelector('.cm-gutters'), '::after');
+			assert(
+				printRuler?.style.borderLeft === getComputedStyle(liveRuler).borderLeft &&
+					printEdge?.style.backgroundColor === liveEdge.backgroundColor &&
+					printEdge.style.backgroundImage === liveEdge.backgroundImage &&
+					print.querySelectorAll('.opticm-print-ruler').length === 3 * printedLines.length,
+				`${codeLanguage}: print preserves the indentation rulers and patterned gutter edge`,
+			);
 			const content = viewerHost.querySelector('.cm-content');
 			content.focus();
 			press(viewerHost, 'a', mod);
@@ -1698,6 +1722,9 @@ try {
 			viewer.setSettings({ lineNumbers: 'off', rulers: false });
 			viewer.refresh();
 			assert(!viewerHost.querySelector('.cm-function-number, .cm-indent-rulers'), 'viewer display settings can be updated');
+			const noGuides = await viewer.createPrintBlock();
+			assert(!noGuides.querySelector('.opticm-print-ruler, .opticm-print-gutter-edge'),
+				'print omits rulers and gutter edge when their settings are disabled');
 			const pending = viewer.setValue(value);
 			viewer.destroy();
 			await pending;
@@ -1791,6 +1818,28 @@ try {
 				javaHost.querySelector('.cm-syntax-keyword')?.textContent === 'class' &&
 				javaHost.querySelector('.cm-function-number'),
 			'standalone JavaScript and Java viewers keep their display settings and analysis separate',
+		);
+		jsViewer.setSettings({ lineWrapping: true });
+		const fullSource = Array.from({ length: 250 }, (_, index) =>
+			index === 0 ? '// ' + 'wrapped source '.repeat(20) : '// line ' + index,
+		).join('\n');
+		await jsViewer.setValue(fullSource);
+		const liveScroller = jsHost.querySelector('.cm-scroller');
+		const wrapping = getComputedStyle(jsHost.querySelector('.cm-line')).whiteSpace;
+		liveScroller.scrollTop = 80;
+		await new Promise(resolve => requestAnimationFrame(resolve));
+		const scrollTop = liveScroller.scrollTop;
+		const fullPrint = await jsViewer.createPrintBlock({ width: 360 });
+		const absoluteEdge = fullPrint.querySelector('.opticm-print-gutter-edge');
+		assert(absoluteEdge?.style.backgroundColor && absoluteEdge.style.backgroundImage === 'none',
+			'absolute line numbers print with a solid gutter edge');
+		assert(
+			[...fullPrint.querySelectorAll('.opticm-print-text')].map(line => line.textContent).join('\n') === fullSource &&
+				fullPrint.querySelector('.opticm-print-row:last-child .opticm-print-number').textContent === '270' &&
+				fullPrint.querySelector('.opticm-print-line').style.whiteSpace === wrapping &&
+				liveScroller.scrollTop === scrollTop,
+			'printing includes offscreen lines, preserves wrapping and numbering, and leaves live scroll intact',
+			JSON.stringify({ wrapping, scrollTop, currentScrollTop: liveScroller.scrollTop }),
 		);
 		const pending = jsViewer.setValue('function next() {}');
 		jsViewer.destroy();

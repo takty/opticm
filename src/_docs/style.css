@@ -20,6 +20,17 @@ body {
 	max-height: none;
 }
 
+#print-output {
+	overflow: auto;
+}
+
+.print-staging {
+	position: fixed;
+	inset: 0;
+	visibility: hidden;
+	pointer-events: none;
+}
+
 button {
 	margin: 4px 2px;
 }

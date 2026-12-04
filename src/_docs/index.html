@@ -61,6 +61,11 @@
 		<button id="readonly">Read-only</button>
 		<button id="disabled">Disable interaction</button>
 		<button id="recreate">Destroy and recreate</button>
+		<button id="preview-print" type="button" aria-controls="print-preview" disabled>Preview print layout</button>
+		<section id="print-preview" aria-labelledby="print-preview-title" hidden>
+			<h2 id="print-preview-title" tabindex="-1">Print preview</h2>
+			<div id="print-output" class="container"></div>
+		</section>
 	</main>
 	<pre id="status" aria-live="polite">Loading...</pre>
 	<script type="module" src="./main.js"></script>
