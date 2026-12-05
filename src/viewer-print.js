@@ -92,9 +92,12 @@ function snapshot(view) {
 			const left = liveRule.getBoundingClientRect().left;
 			if (left >= rulerRight) continue;
 			const rule = rulers.appendChild(document.createElement('span'));
+			const ruleStyle = style(liveRule);
 			rule.className = 'opticm-print-ruler';
 			rule.style.left = (left - codeLeft) / view.scaleX + 'px';
-			rule.style.borderLeft = style(liveRule).borderLeft;
+			rule.style.font = ruleStyle.font;
+			rule.style.borderLeft = ruleStyle.borderLeft;
+			rule.style.borderLeftWidth = rulerBorderWidth(liveRule, ruleStyle, style);
 		}
 	}
 	if (edgeWidth) {
@@ -155,6 +158,24 @@ function snapshot(view) {
 		copyStyledText(line, text, style);
 	}
 	return block;
+}
+
+function rulerBorderWidth(rule, ruleStyle, style) {
+	const width = ruleStyle.getPropertyValue('--opticm-indent-ruler-width') ||
+		ruleStyle.getPropertyValue('--opticm-default-indent-ruler-width');
+	const probe = rule.ownerDocument.createElement('span');
+	probe.style.setProperty('border-left', `${width} ${ruleStyle.borderLeftStyle} transparent`, 'important');
+	rule.append(probe);
+	let matches;
+	try {
+		matches = style(probe).borderLeftWidth === ruleStyle.borderLeftWidth;
+	} finally {
+		probe.remove();
+	}
+	if (matches) return width;
+	// Preserve direct border overrides when they differ from the documented width variable.
+	const measured = rule.computedStyleMap?.().get('border-left-width');
+	return measured?.unit === 'px' ? measured.value + 'px' : ruleStyle.borderLeftWidth;
 }
 
 function copyStyledText(source, target, style) {

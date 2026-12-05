@@ -1785,12 +1785,16 @@ try {
 			viewerHost.after(print);
 			const blockBounds = print.getBoundingClientRect();
 			const rulerBounds = printRuler?.getBoundingClientRect();
+			const rulerStyle = getComputedStyle(printRuler);
+			const rulerBorder = [rulerStyle.borderLeftStyle, rulerStyle.borderLeftColor];
 			const edgeBounds = printEdge?.getBoundingClientRect();
 			const codeBounds = printedLines[0].parentElement.getBoundingClientRect();
 			const tabEnd = textPosition(printedLines[1], 1);
 			print.remove();
 			assert(
-				printRuler?.style.borderLeft === getComputedStyle(liveRuler).borderLeft &&
+				rulerBorder[0] === getComputedStyle(liveRuler).borderLeftStyle &&
+					rulerBorder[1] === getComputedStyle(liveRuler).borderLeftColor &&
+					Math.abs(rulerBounds.width - liveRuler.getBoundingClientRect().width) < 0.1 &&
 					printEdge?.style.backgroundColor === liveEdge.backgroundColor &&
 					printEdge.style.backgroundImage === liveEdge.backgroundImage &&
 					print.querySelectorAll('.opticm-print-ruler').length === 3 &&
@@ -1855,9 +1859,11 @@ try {
 				host.append(print);
 				const lines = [...print.querySelectorAll('.opticm-print-text')];
 				const rules = [...print.querySelectorAll('.opticm-print-ruler')];
+				const liveRules = [...host.querySelectorAll('.cm-opticm-rulers > span')];
 				assert(rules.length === 3 && rules.every((rule, index) =>
 					Math.abs(rule.getBoundingClientRect().left - textPosition(lines[0], (index + 1) * 4)) < 0.5 &&
-					Math.abs(rule.getBoundingClientRect().left - textPosition(lines[index + 1], index + 1)) < 0.5),
+					Math.abs(rule.getBoundingClientRect().left - textPosition(lines[index + 1], index + 1)) < 0.5 &&
+					Math.abs(rule.getBoundingClientRect().width - liveRules[index].getBoundingClientRect().width) < 0.1),
 				`print rulers align with characters and tabs at zoom ${zoom} with line numbers ${lineNumbers}`);
 				if (lineNumbers === 'absolute') {
 					const edge = print.querySelector('.opticm-print-gutter-edge').getBoundingClientRect();
@@ -1886,6 +1892,61 @@ try {
 				viewer?.destroy();
 				host.remove();
 			}
+		}
+	}
+	for (const width of ['3px', '0.125em']) {
+		const host = document.createElement('div');
+		host.style.cssText = `position:fixed;left:0;top:0;width:360px;height:200px;zoom:1.1;--opticm-indent-ruler-width:${width};--opticm-indent-ruler-style:solid;--opticm-indent-ruler-color:#123456`;
+		document.body.append(host);
+		let viewer;
+		try {
+			viewer = await createViewer(host, { codeLanguage: null, value: 'sample' });
+			const print = await viewer.createPrintBlock({ width: 360 });
+			print.style.width = '360px';
+			host.append(print);
+			const source = host.querySelector('.cm-opticm-rulers > span');
+			const rule = print.querySelector('.opticm-print-ruler');
+			const sourceWidth = source.getBoundingClientRect().width;
+			assert(Math.abs(rule.getBoundingClientRect().width - sourceWidth) < 0.1 &&
+				getComputedStyle(rule).borderLeftStyle === 'solid' &&
+				getComputedStyle(rule).borderLeftColor === 'rgb(18, 52, 86)',
+			`print preserves customized ruler width ${width} at zoom 1.1`);
+			viewer.destroy();
+			assert(Math.abs(rule.getBoundingClientRect().width - sourceWidth) < 0.1 &&
+				getComputedStyle(rule).borderLeftStyle === 'solid' && rule.getBoundingClientRect().width > 0,
+			`print retains customized ruler width ${width} after Viewer destruction`);
+			document.body.append(print);
+			host.remove();
+			assert(Math.abs(rule.getBoundingClientRect().width - (width === '3px' ? 3 : 2)) < 0.1,
+				`print retains customized ruler width ${width} outside the zoomed Viewer`);
+			print.remove();
+		} finally {
+			viewer?.destroy();
+			host.remove();
+		}
+	}
+	{
+		const host = document.createElement('div');
+		host.className = 'print-ruler-override-test';
+		host.style.cssText = 'position:fixed;left:0;top:0;width:360px;height:200px;zoom:1.1';
+		const customStyle = document.createElement('style');
+		customStyle.textContent = '.print-ruler-override-test .cm-opticm-rulers > span:first-child { border-left-width: 5px; }';
+		document.head.append(customStyle);
+		document.body.append(host);
+		let viewer;
+		try {
+			viewer = await createViewer(host, { codeLanguage: null, value: 'sample' });
+			const print = await viewer.createPrintBlock({ width: 360 });
+			print.style.width = '360px';
+			host.append(print);
+			const source = host.querySelector('.cm-opticm-rulers > span');
+			const rule = print.querySelector('.opticm-print-ruler');
+			assert(Math.abs(rule.getBoundingClientRect().width - source.getBoundingClientRect().width) < 0.1,
+				'print preserves directly overridden ruler widths at zoom 1.1');
+		} finally {
+			viewer?.destroy();
+			host.remove();
+			customStyle.remove();
 		}
 	}
 	const excerptHost = document.createElement('div');

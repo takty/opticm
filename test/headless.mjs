@@ -315,7 +315,7 @@ try {
 			expression: `(async () => {
 				const { createViewer } = await import('./viewer.min.js');
 				const host = document.createElement('div');
-				host.style.cssText = 'position:fixed;left:0;top:0;width:400px;height:200px;visibility:hidden';
+				host.style.cssText = 'position:fixed;left:0;top:0;width:400px;height:200px;visibility:hidden;--opticm-indent-ruler-color:black';
 				document.body.append(host);
 				const viewer = await createViewer(host, {
 					value: '\\nfunction f() {\\n\\n\\n\\n\\n\\n\\n\\n}', lineNumbers: 'function',
@@ -326,7 +326,6 @@ try {
 				document.body.append(block);
 				const ruler = block.querySelector('.opticm-print-ruler');
 				const edge = block.querySelector('.opticm-print-gutter-edge');
-				ruler.style.borderLeft = '2px dashed rgb(0, 0, 0)';
 				block.querySelector('.opticm-print-line').style.backgroundColor = 'rgb(0, 255, 0)';
 				edge.style.backgroundColor = 'white';
 				edge.style.backgroundImage = 'repeating-linear-gradient(135deg, transparent 0px, transparent 4px, rgb(255, 0, 255) 4px, rgb(255, 0, 255) 8px)';
@@ -717,6 +716,12 @@ try {
 					preview.querySelector('.opticm-print-gutter-edge')?.getBoundingClientRect().width > 0 &&
 					document.querySelectorAll('.cm-editor').length === 1,
 					'Built docs previews edited Java source with highlights and removes the temporary Viewer');
+				document.body.style.zoom = '1.1';
+				await document.querySelector('#preview-print').onclick();
+				assert(Math.abs(preview.querySelector('.opticm-print-ruler').getBoundingClientRect().width -
+					editor.querySelector('.cm-opticm-rulers > span').getBoundingClientRect().width) < 0.1,
+					'Built docs print ruler retains the editor ruler width at zoom 1.1');
+				document.body.style.zoom = '';
 				document.querySelector('#extensions input[name="rulers"]').click();
 				await document.querySelector('#preview-print').onclick();
 				assert(!preview.querySelector('.opticm-print-ruler') && preview.querySelector('.opticm-print-gutter-edge'),
