@@ -2,7 +2,7 @@
  * Editor component layout, controls, and shared appearance
  *
  * @author Takuto Yanagida
- * @version 2026-12-04
+ * @version 2026-12-05
  */
 
 @import "./variables.css";
@@ -64,8 +64,11 @@
 	position      : absolute;
 	top           : 0;
 	z-index       : 2;
-	max-width     : none;
 	pointer-events: none;
+}
+
+.opticm-print-line > img.opticm-print-guide {
+	max-width: none;
 }
 
 .opticm-print-text {

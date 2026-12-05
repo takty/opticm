@@ -1838,6 +1838,37 @@ try {
 			editorHost.remove();
 		}
 	}
+	{
+		const host = document.createElement('div');
+		host.style.cssText = 'width:480px;height:200px';
+		const output = document.createElement('div');
+		output.className = 'markdown-rendered';
+		const hostStyle = document.createElement('style');
+		hostStyle.textContent = '.markdown-preview-view img, .markdown-rendered img { max-width: 100%; }';
+		document.head.append(hostStyle);
+		document.body.append(host, output);
+		let viewer;
+		try {
+			viewer = await createViewer(host, { value: 'function run() {\n\treturn 1;\n}' });
+			const print = await viewer.createPrintBlock({ width: 480 });
+			output.append(print);
+			const guide = print.querySelector('.opticm-print-guide');
+			assert(guide?.naturalWidth > 0, 'Print width test has a decoded structure guide');
+			for (const width of [240, 360]) {
+				output.style.width = width + 'px';
+				const bounds = guide.getBoundingClientRect();
+				assert(bounds.width > guide.parentElement.getBoundingClientRect().width &&
+					Math.abs(bounds.width - parseFloat(guide.style.width)) < 0.1 &&
+					Math.abs(bounds.height - parseFloat(guide.style.height)) < 0.1,
+				`Host image width limits do not distort print guides in a ${width}px container`);
+			}
+		} finally {
+			viewer?.destroy();
+			host.remove();
+			output.remove();
+			hostStyle.remove();
+		}
+	}
 	for (const zoom of [1, 1.1]) {
 		for (const lineNumbers of ['absolute', 'off']) {
 			const host = document.createElement('div');
