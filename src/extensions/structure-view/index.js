@@ -113,6 +113,7 @@ const structurePlugin = ViewPlugin.fromClass(class {
 		this.canvas.className = 'code-structure-view';
 		this.overlay.append(this.canvas);
 		view.dom.append(this.overlay);
+		this.destroyed = false;
 		this.pendingDraw = null;
 		this.measure = {
 			key  : this,
@@ -147,10 +148,12 @@ const structurePlugin = ViewPlugin.fromClass(class {
 	}
 
 	refresh() {
+		if (this.destroyed) return;
 		this.view.requestMeasure(this.measure);
 	}
 
 	checkConnection() {
+		if (this.destroyed) return false;
 		const { dom, root } = this.view;
 		if (dom.isConnected) return true;
 		if (this.reconnectObserver) return false;
@@ -158,6 +161,7 @@ const structurePlugin = ViewPlugin.fromClass(class {
 		// A detach and reattach before the next frame can leave the measured size unchanged.
 		const document = dom.ownerDocument;
 		const observer = new document.defaultView.MutationObserver(() => {
+			if (this.destroyed) return;
 			if (!dom.isConnected) return;
 			observer.disconnect();
 			this.reconnectObserver = null;
@@ -171,7 +175,7 @@ const structurePlugin = ViewPlugin.fromClass(class {
 	}
 
 	read(view) {
-		if (!this.checkConnection()) return null;
+		if (this.destroyed || !this.checkConnection()) return null;
 
 		const root     = view.dom.getBoundingClientRect();
 		const scroller = view.scrollDOM;
@@ -213,7 +217,7 @@ const structurePlugin = ViewPlugin.fromClass(class {
 	}
 
 	queueDraw(data) {
-		if (data === null) return;
+		if (this.destroyed || data === null) return;
 
 		const alreadyQueued = this.pendingDraw !== null;
 		this.pendingDraw = data;
@@ -223,7 +227,7 @@ const structurePlugin = ViewPlugin.fromClass(class {
 		queueMicrotask(() => {
 			const pending = this.pendingDraw;
 			this.pendingDraw = null;
-			if (pending === null) return;
+			if (this.destroyed || pending === null) return;
 
 			const { view }                  = this;
 			if (!this.checkConnection()) return;
@@ -243,15 +247,15 @@ const structurePlugin = ViewPlugin.fromClass(class {
 	}
 
 	write(data) {
-		Object.assign(
-			this.overlay.style,
-			{
-				left  : data.left + 'px',
-				top   : data.top + 'px',
-				width : data.width + 'px',
-				height: data.height + 'px',
-			}
-		);
+		if (this.destroyed) return;
+		for (const [property, value] of Object.entries({
+			left  : data.left + 'px',
+			top   : data.top + 'px',
+			width : data.width + 'px',
+			height: data.height + 'px',
+		})) {
+			if (this.overlay.style[property] !== value) this.overlay.style[property] = value;
+		}
 		const scale = this.canvas.ownerDocument.defaultView.devicePixelRatio;
 		const { width, height, charWidth, lineHeight, drawStyle, decorations } = data;
 		const drawing = JSON.stringify([
@@ -290,10 +294,15 @@ const structurePlugin = ViewPlugin.fromClass(class {
 	}
 
 	destroy() {
+		if (this.destroyed) return;
+		this.destroyed = true;
 		this.pendingDraw = null;
+		this.lastDrawing = null;
 		this.reconnectObserver?.disconnect();
 		this.resizeObserver?.disconnect();
 		this.view.scrollDOM.removeEventListener('scroll', this.onScroll);
+		this.canvas.width = 0;
+		this.canvas.height = 0;
 		this.overlay.remove();
 	}
 });
@@ -306,12 +315,16 @@ export const structureView = [
 ];
 
 function createAppearanceReader(styles) {
+	const values = new Map();
+	const getValue = name => {
+		if (!values.has(name)) values.set(name, styles.getPropertyValue(name).trim());
+		return values.get(name);
+	};
 	const resolveColor = value => {
 		const match = /^var\(\s*(--[\w-]+)\s*,\s*(.+)\)$/.exec(value);
-		return match ? styles.getPropertyValue(match[1]).trim() || match[2] : value;
+		return match ? getValue(match[1]) || match[2] : value;
 	};
-	const readValue = name => styles.getPropertyValue(name).trim() ||
-		styles.getPropertyValue(name.replace('--opticm-', '--opticm-default-')).trim();
+	const readValue = name => getValue(name) || getValue(name.replace('--opticm-', '--opticm-default-'));
 	const readNumber = name => {
 		const value = readValue(name);
 		const number = Number(value);
@@ -345,25 +358,32 @@ function readDrawStyle(appearance) {
 
 function createCoordinateMapper(view, { frame, left, lineStart }) {
 	const { doc, tabSize } = view.state;
+	const coordinates = new Map();
 	return (pos, side = 1) => {
 		const line     = doc.line(Math.max(1, Math.min(doc.lines, pos.line + 1)));
 		const offset   = line.from + Math.max(0, Math.min(line.length, pos.ch ?? 0));
+		const key      = `${offset}:${side}`;
+		if (coordinates.has(key)) return coordinates.get(key);
 		const measured = view.coordsAtPos(offset, side);
 		const block    = view.lineBlockAt(offset);
 		const lineTop  = view.documentTop + block.top - frame.top;
 		if (measured) {
 			const glyphTop = (measured.top + measured.bottom - view.defaultLineHeight) / 2 - frame.top;
 			const row      = Math.max(0, Math.round((glyphTop - lineTop) / view.defaultLineHeight));
-			return {
+			const result = {
 				x: measured.left - left,
 				y: lineTop + row * view.defaultLineHeight
 			};
+			coordinates.set(key, result);
+			return result;
 		}
 		const columns = countColumn(doc.sliceString(block.from, offset), tabSize);
-		return {
+		const result = {
 			x: lineStart - left + columns * view.defaultCharacterWidth,
 			y: lineTop
 		};
+		coordinates.set(key, result);
+		return result;
 	};
 }
 
@@ -388,14 +408,20 @@ function measureDecorations(src, coords, resolveColor) {
 }
 
 function commonDecorations(analysis, doc, options, appearance) {
-	const colors = {
-		class    : appearance.color('--opticm-structure-class-fill'),
-		function : appearance.color('--opticm-structure-function-fill'),
-		branch   : appearance.color('--opticm-structure-branch-fill'),
-		branch2  : appearance.color('--opticm-structure-branch2-fill'),
-		loop     : appearance.color('--opticm-structure-loop-fill'),
-		loop2    : appearance.color('--opticm-structure-loop2-fill'),
-		exception: appearance.color('--opticm-structure-exception-fill'),
+	const colors = new Map();
+	const color = kind => {
+		if (!colors.has(kind)) colors.set(kind, appearance.color(`--opticm-structure-${kind}-fill`));
+		return colors.get(kind);
+	};
+	const tokenColors = new Map();
+	const tokenColor = kind => {
+		if (!tokenColors.has(kind)) {
+			tokenColors.set(kind, [
+				appearance.color(`--opticm-structure-${kind}-fill`),
+				appearance.color(`--opticm-structure-${kind}-stroke`),
+			]);
+		}
+		return tokenColors.get(kind);
 	};
 	const position = offset => {
 		const line = doc.lineAt(offset);
@@ -408,7 +434,7 @@ function commonDecorations(analysis, doc, options, appearance) {
 				kind       : 'range',
 				from       : position(it.from),
 				to         : position(it.to),
-				fill       : colors[it.kind],
+				fill       : color(it.kind),
 				spineChars : 3,
 				branchChars: 4,
 				branches   : it.branches.map(position),
@@ -417,20 +443,10 @@ function commonDecorations(analysis, doc, options, appearance) {
 	}
 	if (options.declarations) {
 		for (const it of analysis.declarations) {
-			const colors = it.scope === 'function'
-				? [
-					appearance.color('--opticm-structure-declaration-var-fill'),
-					appearance.color('--opticm-structure-declaration-var-stroke'),
-				]
-				: it.mutability === 'immutable'
-					? [
-						appearance.color('--opticm-structure-declaration-immutable-fill'),
-						appearance.color('--opticm-structure-declaration-immutable-stroke'),
-					]
-					: [
-						appearance.color('--opticm-structure-declaration-mutable-fill'),
-						appearance.color('--opticm-structure-declaration-mutable-stroke'),
-					];
+			const kind = it.scope === 'function'
+				? 'declaration-var'
+				: it.mutability === 'immutable' ? 'declaration-immutable' : 'declaration-mutable';
+			const colors = tokenColor(kind);
 			decorations.push({
 				kind      : 'token',
 				appearance: 'declaration',
@@ -442,15 +458,17 @@ function commonDecorations(analysis, doc, options, appearance) {
 		}
 	}
 	if (options.references) {
+		let colors;
 		for (const it of analysis.references) {
 			if (it.role !== 'reference') continue;
+			colors ??= tokenColor('reference');
 			decorations.push({
 				kind      : 'token',
 				appearance: 'reference',
 				from      : position(it.from),
 				to        : position(it.to),
-				fill      : appearance.color('--opticm-structure-reference-fill'),
-				stroke    : appearance.color('--opticm-structure-reference-stroke'),
+				fill      : colors[0],
+				stroke    : colors[1],
 			});
 		}
 	}
@@ -465,10 +483,10 @@ function drawStructure(canvas, { width, height, charWidth, lineHeight, drawStyle
 	const pixelsWide = Math.round(width * scale), pixelsHigh = Math.round(height * scale);
 	if (canvas.width !== pixelsWide) canvas.width = pixelsWide;
 	if (canvas.height !== pixelsHigh) canvas.height = pixelsHigh;
+	if (!pixelsWide || !pixelsHigh) return;
 	const ctx = canvas.getContext('2d');
 	ctx.setTransform(scale, 0, 0, scale, 0, 0);
 	ctx.clearRect(0, 0, width, height);
-	if (!width || !height) return;
 
 	const padding = Math.min(drawStyle.rangePadding, lineHeight / 4);
 	const band = lineHeight - padding * 2;
@@ -488,7 +506,9 @@ function drawStructure(canvas, { width, height, charWidth, lineHeight, drawStyle
 
 function createTransparentColorReader(canvas) {
 	let colorContext;
+	const colors = new Map();
 	return color => {
+		if (colors.has(color)) return colors.get(color);
 		if (!colorContext) {
 			const colorCanvas = canvas.ownerDocument.createElement('canvas');
 			colorCanvas.width = colorCanvas.height = 1;
@@ -498,7 +518,9 @@ function createTransparentColorReader(canvas) {
 		colorContext.fillStyle = color;
 		colorContext.fillRect(0, 0, 1, 1);
 		const [red, green, blue] = colorContext.getImageData(0, 0, 1, 1).data;
-		return `rgba(${red}, ${green}, ${blue}, 0)`;
+		const transparent = `rgba(${red}, ${green}, ${blue}, 0)`;
+		colors.set(color, transparent);
+		return transparent;
 	};
 }
 
