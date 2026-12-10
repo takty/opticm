@@ -11,7 +11,7 @@ import { plainLanguage } from '../.build/lang/plain/index.js';
 import { analyze } from '../.build/lang/js/analyzer.js';
 import { commonAnalysisState as editorCommonAnalysisState, createCommonAnalysis, setCommonAnalysis as setEditorCommonAnalysis } from '../.build/analysis/common-analysis.js';
 import { commonAnalysisState, setCommonAnalysis } from 'opticm/analysis';
-import { createAnalyzer } from 'opticm/analyzer';
+import { configureAnalysis, createAnalyzer, resetAnalysisConfiguration } from 'opticm/analyzer';
 import { createDisplayExtensions, setHighlightedLines } from 'opticm/display';
 import { lintGutter, setDiagnostics } from '@codemirror/lint';
 import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
@@ -27,12 +27,12 @@ import { setSyntaxHighlights, syntaxHighlightingExtension, syntaxHighlightingOpt
 
 export async function runLanguageContractTests(assert) {
 	const javaSource = 'class Example {\n  void run() {}\n}';
-	const analyzer = await createAnalyzer({
-		codeLanguage: 'java',
-		createWorker: () => new Worker(new URL('./analysis-worker-java.min.js', document.baseURI), { type: 'module' }),
+	configureAnalysis('java', {
+		workerURL: new URL('./analysis-worker-java.min.js', document.baseURI),
 		treeSitterWasmURL: new URL('../dist/web-tree-sitter.wasm', document.baseURI),
 		javaWasmURL: new URL('../dist/tree-sitter-java.wasm', document.baseURI),
 	});
+	const analyzer = await createAnalyzer({ codeLanguage: 'java' });
 	const display = new EditorView({
 		doc: javaSource,
 		extensions: createDisplayExtensions({ lineNumbers: 'function', rulers: true }),
@@ -66,6 +66,7 @@ export async function runLanguageContractTests(assert) {
 	} finally {
 		display.destroy();
 		analyzer.destroy();
+		resetAnalysisConfiguration('java');
 	}
 
 	const whitespaceHost = document.createElement('div');

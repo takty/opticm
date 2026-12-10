@@ -2,42 +2,37 @@
  * Create language analysis workers and expose standalone analysis sessions.
  *
  * @author Takuto Yanagida
- * @version 2026-11-28
+ * @version 2026-12-10
  */
 
-import { AnalysisClient } from './analysis-client.js';
+import { createSharedAnalysisClient, configureAnalysis, resetAnalysisConfiguration } from './analysis-worker-manager.js';
 import { createCommonAnalysis } from './analysis/common-analysis.js';
 
-export function createAnalysisClient(codeLanguage, { createWorker, treeSitterWasmURL, javaWasmURL } = {}) {
-	if (codeLanguage !== 'java' && codeLanguage !== 'javascript') {
-		throw new TypeError('codeLanguage must be java or javascript');
-	}
-	const java = codeLanguage === 'java';
-	const url = java
-		? new URL('./analysis-worker-java.min.js', import.meta.url)
-		: new URL('./analysis-worker.min.js', import.meta.url);
-	let runtime = treeSitterWasmURL === undefined ? undefined : new URL(treeSitterWasmURL).href;
-	let grammar = javaWasmURL === undefined ? undefined : new URL(javaWasmURL).href;
-	if (java && createWorker === undefined) {
-		// Resolve the default assets from the host module so bundlers can emit them.
-		runtime ??= new URL('./web-tree-sitter.wasm', import.meta.url).href;
-		grammar ??= new URL('./tree-sitter-java.wasm', import.meta.url).href;
-	}
-	const worker = createWorker === undefined ? new Worker(url, { type: 'module' }) : createWorker(url);
-	const client = new AnalysisClient(worker);
-	if (java) {
-		try {
-			worker.postMessage({ type: 'initialize', treeSitterWasmURL: runtime, javaWasmURL: grammar });
-		} catch (error) {
-			client.fail(error);
-		}
-	}
-	return client;
+export { configureAnalysis, resetAnalysisConfiguration };
+
+export function createAnalysisClient(codeLanguage) {
+	return createSharedAnalysisClient(codeLanguage);
 }
 
-export async function createAnalyzer({ codeLanguage = 'javascript', signal, ...options } = {}) {
+export async function createAnalyzer(options = {}) {
+	if (!options || typeof options !== 'object' || Array.isArray(options)) {
+		throw new TypeError('options must be an object');
+	}
+	for (const key of Reflect.ownKeys(options)) {
+		if (key !== 'codeLanguage' && key !== 'signal') {
+			throw new TypeError(`Unknown analyzer option: ${String(key)}`);
+		}
+	}
+	const { codeLanguage = 'javascript', signal } = options;
+	if (signal !== undefined && (
+		typeof signal?.throwIfAborted !== 'function' ||
+		typeof signal?.addEventListener !== 'function' ||
+		typeof signal?.removeEventListener !== 'function'
+	)) {
+		throw new TypeError('signal must be an AbortSignal');
+	}
 	signal?.throwIfAborted();
-	const client = createAnalysisClient(codeLanguage, options);
+	const client = createAnalysisClient(codeLanguage);
 	const abort = () => client.destroy();
 	signal?.addEventListener('abort', abort, { once: true });
 	if (signal?.aborted) abort();

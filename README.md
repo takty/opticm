@@ -20,6 +20,8 @@ Serve the modules and worker from the same origin as the consuming page.
 Keep `dist/` in version control so Git dependencies receive the built component.
 Rebuild it with `node build.mjs` before committing component changes. Package archives
 include `dist/`, the package metadata, README, and the root license.
+Keep `dist/analysis-worker-manager.js` beside the entry modules; `opticm`,
+`opticm/viewer`, and `opticm/analyzer` import this shared ESM module at runtime.
 Load the CSS in the consuming page. If you configure a Content Security Policy, allow the modules, worker, fonts, and inline styles set by the libraries.
 
 ```html
@@ -53,15 +55,16 @@ the same component regression page in an Electron renderer.
 
 | Entry point | Use |
 | --- | --- |
-| `opticm` | Standalone Editor and Viewer with bundled CodeMirror |
-| `opticm/viewer` | Standalone read-only Viewer with bundled CodeMirror |
+| `opticm` | Standalone Editor and Viewer with bundled CodeMirror; analysis configuration |
+| `opticm/viewer` | Standalone read-only Viewer with bundled CodeMirror; analysis configuration |
 | `opticm/style.css` | Shared component stylesheet |
-| `opticm/analyzer` | Worker-backed analyzer for JavaScript and Java |
+| `opticm/analyzer` | Worker-backed analyzer and language-level analysis configuration |
 | `opticm/analysis` | Shared analysis state and effects for external CodeMirror |
 | `opticm/display` | Display extensions for external CodeMirror |
 
 For direct browser imports, use `dist/opticm.min.js` or `dist/viewer.min.js`.
-Serve the workers and WASM files from the same distribution directory.
+Serve all files in `dist/` together, including `analysis-worker-manager.js`,
+the analysis workers, and the Java WASM assets.
 The individual extension entry points are documented below.
 
 ### Analysis and display for an existing CodeMirror editor
@@ -70,12 +73,14 @@ Use the package entry points with a bundler and share the same CodeMirror
 packages between your app and the Opticm extensions.
 
 ```js
-import { createAnalyzer } from 'opticm/analyzer';
+import { configureAnalysis, createAnalyzer } from 'opticm/analyzer';
 import { setCommonAnalysis } from 'opticm/analysis';
 import { createDisplayExtensions } from 'opticm/display';
 
 // Include this extension in your EditorState configuration.
 const display = createDisplayExtensions({ lineNumbers: 'function', rulers: true });
+// Supply the app's bundled worker and WASM data, or omit configuration to use defaults.
+configureAnalysis('java', { workerSource, treeSitterWasm, javaWasm });
 const analyzer = await createAnalyzer({ codeLanguage: 'java' });
 
 try {
@@ -103,13 +108,19 @@ Import the `setHighlightedLines` state effect from `opticm/display` and
 dispatch it with `view.dispatch({ effects: setHighlightedLines.of([0, 2]) })`
 to highlight document lines in an external CodeMirror instance.
 
-A host can provide `createWorker(defaultURL)`, returning a new module Worker for
-each analyzer. The default Worker and WASM URLs are resolved relative to the
-Opticm module so bundlers such as Vite can include those files in their output.
-Java also accepts absolute `treeSitterWasmURL` and `javaWasmURL` values (strings
-or URL objects). With a custom Worker factory, each omitted WASM URL resolves
-beside the Worker module. Pass the same three options under `javaAnalysis`
-when creating a Java editor with `createEditor()`.
+`configureAnalysis(codeLanguage, options)` sets shared resources for Java or
+JavaScript without creating a Worker. JavaScript accepts `workerSource` or
+`workerURL`; Java additionally accepts `treeSitterWasm`/`treeSitterWasmURL` and
+`javaWasm`/`javaWasmURL`. Embedded data may be an `ArrayBuffer` or
+`Uint8Array`; Opticm copies it and manages any Blob URLs. URL values must be
+absolute strings or `URL` objects. Omitted resources use the distribution
+defaults. A configuration replaces the previous configuration and can only be
+changed while no Editor, Viewer, or Analyzer is using that language.
+
+Opticm shares one dedicated Worker per language across its public entry points.
+`resetAnalysisConfiguration(codeLanguage)` restores the default resources.
+Per-instance `createWorker`, `javaAnalysis`, and WASM URL options are no longer
+supported; pass resources once through `configureAnalysis()` instead.
 
 ### Read-only code viewer
 
@@ -133,8 +144,8 @@ viewer.setHighlightedLines([0]);
 ```
 
 Use an empty, sized container. `codeLanguage` is fixed at creation and accepts
-`javascript` (default), `java`, or `null` for plain text. Java accepts the same
-`javaAnalysis` options as the standalone editor. The five highlighting
+`javascript` (default), `java`, or `null` for plain text. Configure Java
+resources with `configureAnalysis()` before creating instances. The five highlighting
 settings, `rulers`, `lineWrapping`, and `colorScheme` can be changed with `setSettings()`.
 Line numbers default to `absolute`; use `function` for per-function numbers
 or `off` to hide them. Function numbering falls back to ordinary numbering in

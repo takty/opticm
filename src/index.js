@@ -2,7 +2,7 @@
  * Expose the editor API and coordinate its lifecycle, settings, events, and analysis.
  *
  * @author Takuto Yanagida
- * @version 2026-11-28
+ * @version 2026-12-10
  */
 
 import { EditorSelection } from '@codemirror/state';
@@ -18,6 +18,7 @@ import english from './res/lang.en.json';
 import japanese from './res/lang.ja.json';
 
 export { createViewer } from './viewer.js';
+export { configureAnalysis, resetAnalysisConfiguration } from './analyzer.js';
 
 // Default settings ------------------------------------------------------------
 
@@ -104,16 +105,23 @@ function normalizeSettings({ gutterLineSelection, ...options }) {
 // Editor lifecycle ------------------------------------------------------------
 
 /** Creates an editor in an empty, sized container. See README.md for the API contract. */
-export async function createEditor(container, { value = '', definitions = [], javaAnalysis, ...options } = {}) {
+export async function createEditor(container, options = {}) {
+	if (!options || typeof options !== 'object' || Array.isArray(options)) {
+		throw new TypeError('options must be an object');
+	}
+	if (Object.hasOwn(options, 'javaAnalysis')) {
+		throw new TypeError('javaAnalysis is no longer supported; use configureAnalysis()');
+	}
+	const { value = '', definitions = [], ...settings } = options;
 	validateContainer(container);
-	validate(options);
+	validate(settings);
 	const initialDefinitions = structuredClone(definitions);
 	if (!Array.isArray(initialDefinitions)) {
 		throw new TypeError('definitions must be an array');
 	}
-	const context = createEditorContext(container, options);
+	const context = createEditorContext(container, settings);
 	try {
-		await initializeEditor(context, initialDefinitions, javaAnalysis, value);
+		await initializeEditor(context, initialDefinitions, value);
 		return context.api;
 	} catch (error) {
 		disposeEditor(context);
@@ -158,8 +166,8 @@ function createEditorContext(container, options) {
 	return context;
 }
 
-async function initializeEditor(context, definitions, javaAnalysis, value) {
-	context.client = context.language.createAnalysisClient(javaAnalysis);
+async function initializeEditor(context, definitions, value) {
+	context.client = context.language.createAnalysisClient();
 	await context.client.ready;
 	if (document.fonts) await loadEditorFont(context);
 	context.view = new Editor({

@@ -6,8 +6,17 @@
  */
 
 import { createEditor, createViewer } from '../dist/opticm.min.js';
+import { configureAnalysis as configureMainAnalysis, resetAnalysisConfiguration as resetMainAnalysis } from '../dist/opticm.min.js';
 import { createViewer as createStandaloneViewer } from '../dist/viewer.min.js';
+import { configureAnalysis as configureViewerAnalysis, resetAnalysisConfiguration as resetViewerAnalysis } from '../dist/viewer.min.js';
+import {
+	configureAnalysis as configureAnalyzerAnalysis,
+	createAnalyzer as createStandaloneAnalyzer,
+	resetAnalysisConfiguration as resetAnalyzerAnalysis,
+} from './analyzer-entry.js';
 const results = [];
+const workerSharingMetrics = [];
+let originalWorkerConstructor;
 const assert = (condition, message, details = '') => {
 	if (!condition) {
 		throw new Error(message + details);
@@ -262,6 +271,7 @@ async function checkColorSchemes() {
 
 async function checkResourceCleanup() {
 	const nativeWorker = globalThis.Worker;
+	originalWorkerConstructor = nativeWorker;
 	const add = EventTarget.prototype.addEventListener;
 	const remove = EventTarget.prototype.removeEventListener;
 	const workers = new Map();
@@ -2195,42 +2205,292 @@ try {
 		sizingHost.remove();
 	}
 
+	for (const [name, create] of [
+		['Editor', () => createEditor(document.createElement('div'), { javaAnalysis: {} })],
+		['Viewer', () => createViewer(document.createElement('div'), { javaAnalysis: {} })],
+		['Analyzer', () => createStandaloneAnalyzer({ codeLanguage: 'java', createWorker() {} })],
+	]) {
+		let failure;
+		try {
+			await create();
+		} catch (error) {
+			failure = error;
+		}
+		assert(failure instanceof TypeError, `${name} rejects deprecated per-instance worker options`);
+	}
+
 	const abortHost = document.body.appendChild(document.createElement('div'));
+	const nativeWorker = globalThis.Worker;
+	const controlledWorkers = [];
+	class ControlledWorker {
+		constructor(url, options) {
+			this.url = url;
+			this.options = options;
+			this.messages = [];
+			this.terminated = 0;
+			this.requested = false;
+			controlledWorkers.push(this);
+		}
+		postMessage(message) {
+			this.messages.push(message);
+			if (message.type !== 'initialize') this.requested = true;
+		}
+		terminate() {
+			this.terminated++;
+		}
+		deliver(data) {
+			this.onmessage?.({ data });
+		}
+	}
+	globalThis.Worker = ControlledWorker;
 	try {
 		for (const phase of ['before mount', 'worker startup', 'first analysis']) {
 			const controller = new AbortController();
 			const reason = new Error('Cancel ' + phase);
-			let started = 0;
-			let terminated = 0;
-			let requested = false;
-			const worker = {
-				postMessage(message) {
-					if (message.type !== 'initialize') requested = true;
-				},
-				terminate() { terminated++; },
-			};
+			const workersBefore = controlledWorkers.length;
 			if (phase === 'before mount') controller.abort(reason);
 			const pending = createStandaloneViewer(abortHost, {
 				codeLanguage: 'java',
 				value: 'class Example {}',
 				signal: controller.signal,
-				javaAnalysis: { createWorker: () => { started++; return worker; } },
 			}).then(() => false, error => error === reason);
+			const worker = phase === 'before mount' ? null : await (async () => {
+				await waitFor(() => controlledWorkers.length > workersBefore, 'the shared Java worker starts');
+				return controlledWorkers.at(-1);
+			})();
 			if (phase === 'first analysis') {
-				worker.onmessage({ data: { ready: true } });
-				await waitFor(() => requested, 'the first analysis is pending');
+				worker.deliver({ ready: true });
+				await waitFor(() => worker.requested, 'the first analysis is pending');
 			}
 			controller.abort(reason);
-			const expectedWorker = phase === 'before mount' ? 0 : 1;
 			assert(await pending && !abortHost.childNodes.length &&
-				started === expectedWorker && terminated === expectedWorker,
+				controlledWorkers.length === workersBefore + (worker ? 1 : 0) &&
+				(!worker || worker.terminated === 1),
 				`Viewer aborts during ${phase}, preserves the reason, and cleans up resources`);
 		}
 	} finally {
+		globalThis.Worker = nativeWorker;
 		abortHost.remove();
 	}
+
+	const trackedWorkers = [];
+	class CountingWorker extends nativeWorker {
+		constructor(...args) {
+			super(...args);
+			this.workerURL = args[0] instanceof URL ? args[0].href : args[0];
+			this.terminationCount = 0;
+			this.initializationCount = 0;
+			trackedWorkers.push(this);
+		}
+		postMessage(message) {
+			if (message.type === 'initialize') this.initializationCount++;
+			return super.postMessage(message);
+		}
+		terminate() {
+			this.terminationCount++;
+			return super.terminate();
+		}
+	}
+	globalThis.Worker = CountingWorker;
+	const asset = name => new URL(`../dist/${name}`, import.meta.url);
+	const sharedPopup = window.open('about:blank', '_blank', 'popup,width=520,height=360');
+	assert(sharedPopup, 'the browser opens a popup for shared worker coverage');
+	const sharedPopupHost = sharedPopup.document.body.appendChild(sharedPopup.document.createElement('div'));
+	sharedPopupHost.style.height = '200px';
+	const jsOptions = { workerURL: new sharedPopup.URL(asset('analysis-worker.min.js').href) };
+	configureAnalyzerAnalysis('javascript', jsOptions);
+	configureMainAnalysis('javascript', jsOptions);
+	configureViewerAnalysis('javascript', jsOptions);
+	const sharedEditorHost = document.body.appendChild(document.createElement('div'));
+	const sharedViewerHost = document.body.appendChild(document.createElement('div'));
+	let sharedEditor;
+	let sharedViewer;
+	let sharedPopupViewer;
+	let sharedAnalyzer;
+	try {
+		[sharedEditor, sharedViewer, sharedPopupViewer, sharedAnalyzer] = await Promise.all([
+			createEditor(sharedEditorHost, { value: 'function editorEntry() {}', codeLanguage: 'javascript', analysis: false }),
+			createStandaloneViewer(sharedViewerHost, { value: 'function viewerEntry() {}', codeLanguage: 'javascript' }),
+			createViewer(sharedPopupHost, { value: 'function popupEntry() {}', codeLanguage: 'javascript' }),
+			createStandaloneAnalyzer({ codeLanguage: 'javascript' }),
+		]);
+		assert(trackedWorkers.length === 1, 'Editor, Viewer, and Analyzer entries share one Worker across windows');
+		const snapshot = await sharedAnalyzer.analyze('function analyzerEntry() { return 7; }');
+		assert(snapshot.sourceLength === 'function analyzerEntry() { return 7; }'.length &&
+			snapshot.structures.some(item => item.kind === 'function') &&
+				sharedViewer.getValue() === 'function viewerEntry() {}' &&
+				sharedPopupViewer.getValue() === 'function popupEntry() {}',
+				'shared JavaScript Worker keeps results associated with each window and source');
+		sharedPopupViewer.destroy();
+		sharedPopupViewer = null;
+		sharedPopup.close();
+		await sharedViewer.setValue('function afterPopupClose() {}');
+		assert(trackedWorkers.length === 1 && trackedWorkers[0].terminationCount === 0,
+			'closing the popup does not stop another window consumer');
+		sharedEditor.destroy();
+		sharedViewer.destroy();
+		sharedAnalyzer.destroy();
+		assert(trackedWorkers[0].terminationCount === 1, 'last JavaScript consumer terminates the shared Worker exactly once');
+		sharedEditor = sharedViewer = sharedAnalyzer = null;
+	} finally {
+		sharedEditor?.destroy();
+		sharedViewer?.destroy();
+		sharedPopupViewer?.destroy();
+		sharedAnalyzer?.destroy();
+		sharedPopup.close();
+		sharedEditorHost.remove();
+		sharedViewerHost.remove();
+		sharedPopupHost.remove();
+	}
+
+	for (const count of [1, 10, 30, 100]) {
+		const start = performance.now();
+		const workerStart = trackedWorkers.length;
+		const heapBeforeBytes = performance.memory?.usedJSHeapSize ?? null;
+		const instances = [];
+		const hosts = [];
+		try {
+			for (let index = 0; index < count; index++) {
+				const host = document.createElement('div');
+				host.style.height = '120px';
+				document.body.append(host);
+				hosts.push(host);
+			}
+			const viewers = await Promise.all(hosts.map((host, index) => {
+				const value = `function loadCase${index}() { return ${index}; }`;
+				const create = index % 2 ? createStandaloneViewer : createViewer;
+				return create(host, { codeLanguage: 'javascript', value });
+			}));
+			instances.push(...viewers);
+			assert(trackedWorkers.length === workerStart + 1 &&
+				viewers.every((viewer, index) => viewer.getValue().includes(`loadCase${index}`)),
+				`${count} JavaScript Viewers use one Worker and preserve per-document results`);
+			workerSharingMetrics.push({
+				codeLanguage: 'javascript',
+				instances: count,
+				durationMs: performance.now() - start,
+				workerCount: trackedWorkers.length - workerStart,
+				heapBeforeBytes,
+				heapAfterCreateBytes: performance.memory?.usedJSHeapSize ?? null,
+			});
+		} finally {
+			for (const instance of instances) instance.destroy();
+			for (const host of hosts) host.remove();
+		}
+		assert(trackedWorkers[workerStart].terminationCount === 1,
+			`${count} JavaScript Viewers release their Worker after the final destroy`);
+		workerSharingMetrics.at(-1).heapAfterDestroyBytes = performance.memory?.usedJSHeapSize ?? null;
+	}
+
+	const javaOptions = {
+		workerURL: asset('analysis-worker-java.min.js'),
+		treeSitterWasmURL: asset('web-tree-sitter.wasm'),
+		javaWasmURL: asset('tree-sitter-java.wasm'),
+	};
+	configureAnalyzerAnalysis('java', javaOptions);
+	configureMainAnalysis('java', javaOptions);
+	configureViewerAnalysis('java', javaOptions);
+	const javaLoadStart = performance.now();
+	const javaWorkerStart = trackedWorkers.length;
+	const javaHeapBeforeBytes = performance.memory?.usedJSHeapSize ?? null;
+	const javaEditorHost = document.body.appendChild(document.createElement('div'));
+	const sharedJavaEditor = await createEditor(javaEditorHost, {
+		value: 'class EditorEntry { void run() {} }',
+		codeLanguage: 'java',
+		analysis: false,
+	});
+	const javaAnalyzer = await createStandaloneAnalyzer({ codeLanguage: 'java' });
+	const javaHosts = [];
+	let javaViewers = [];
+	try {
+		for (let index = 0; index < 30; index++) {
+			const host = document.createElement('div');
+			host.style.height = '120px';
+			document.body.append(host);
+			javaHosts.push(host);
+		}
+		javaViewers = await Promise.all(javaHosts.map((host, index) => createStandaloneViewer(host, {
+			codeLanguage: 'java',
+			value: `class ViewerEntry${index} { int run() { return ${index}; } }`,
+		})));
+		const workers = trackedWorkers.filter(worker => worker.workerURL.endsWith('analysis-worker-java.min.js'));
+		const snapshot = await javaAnalyzer.analyze('class AnalyzerEntry { int run() { return 31; } }');
+		assert(workers.length === 1 && workers[0].initializationCount === 1 &&
+			javaViewers.every((viewer, index) => viewer.getValue().includes(`ViewerEntry${index}`)) &&
+			snapshot.structures.some(item => item.kind === 'class'),
+			'30 Java Viewers, Editor, and Analyzer share one initialized Worker across distribution entries');
+		workerSharingMetrics.push({
+			codeLanguage: 'java',
+			instances: 30,
+			durationMs: performance.now() - javaLoadStart,
+			workerCount: trackedWorkers.length - javaWorkerStart,
+			heapBeforeBytes: javaHeapBeforeBytes,
+			heapAfterCreateBytes: performance.memory?.usedJSHeapSize ?? null,
+		});
+	} finally {
+		for (const viewer of javaViewers) viewer.destroy();
+		sharedJavaEditor.destroy();
+		javaAnalyzer.destroy();
+		for (const host of javaHosts) host.remove();
+		javaEditorHost.remove();
+	}
+	const javaWorker = trackedWorkers.find(worker => worker.workerURL.endsWith('analysis-worker-java.min.js'));
+	assert(javaWorker.terminationCount === 1, 'last Java consumer releases the shared Worker');
+	workerSharingMetrics.at(-1).heapAfterDestroyBytes = performance.memory?.usedJSHeapSize ?? null;
+
+	const embeddedWorkerSource = await fetch(asset('analysis-worker-java.min.js')).then(response => {
+		if (!response.ok) throw new Error('Java Worker source could not be loaded for the embedded-resource test');
+		return response.text();
+	});
+	const [treeSitterWasm, javaWasm] = await Promise.all([
+		fetch(asset('web-tree-sitter.wasm')).then(response => response.arrayBuffer()),
+		fetch(asset('tree-sitter-java.wasm')).then(response => response.arrayBuffer()),
+	]);
+	configureViewerAnalysis('java', {
+		workerSource: embeddedWorkerSource,
+		treeSitterWasm,
+		javaWasm,
+	});
+	const originalRevokeObjectURL = URL.revokeObjectURL;
+	const revokedBlobURLs = [];
+	URL.revokeObjectURL = url => {
+		revokedBlobURLs.push(url);
+		return originalRevokeObjectURL.call(URL, url);
+	};
+	try {
+		for (let generation = 0; generation < 2; generation++) {
+			const workerStart = trackedWorkers.length;
+			const analyzer = await createStandaloneAnalyzer({ codeLanguage: 'java' });
+			const embedded = await analyzer.analyze(`class Embedded${generation} { int run() { return ${generation}; } }`);
+			analyzer.destroy();
+			assert(trackedWorkers.length === workerStart + 1 &&
+				trackedWorkers[workerStart].workerURL.startsWith('blob:') &&
+				embedded.structures.some(item => item.kind === 'class') &&
+				revokedBlobURLs.length === (generation + 1) * 3,
+				`embedded Worker and WASM resources initialize and release on generation ${generation + 1}`);
+		}
+	} finally {
+		URL.revokeObjectURL = originalRevokeObjectURL;
+		resetViewerAnalysis('java');
+	}
+
+	const plainHost = document.body.appendChild(document.createElement('div'));
+	const workerCount = trackedWorkers.length;
+	const plainViewer = await createViewer(plainHost, { codeLanguage: null, value: 'plain text' });
+	plainViewer.destroy();
+	plainHost.remove();
+	assert(trackedWorkers.length === workerCount, 'Plain Text creates no analysis Worker');
+	resetAnalyzerAnalysis('javascript');
+	resetMainAnalysis('javascript');
+	resetViewerAnalysis('javascript');
+	resetAnalyzerAnalysis('java');
+	resetMainAnalysis('java');
+	resetViewerAnalysis('java');
+	globalThis.Worker = nativeWorker;
+	assert(true, 'analysis configuration resets after all shared consumers are destroyed');
+
 	await checkResourceCleanup();
-	window.testResult = { passed: true, results };
+	window.testResult = { passed: true, results, workerSharingMetrics };
 } catch (error) {
 	window.testResult = { passed: false, results, error: error.stack };
 	try {
@@ -2239,5 +2499,6 @@ try {
 	} catch {
 	
 		}
+	if (originalWorkerConstructor) globalThis.Worker = originalWorkerConstructor;
 }
 document.querySelector('#results').textContent = JSON.stringify(window.testResult, null, 2);

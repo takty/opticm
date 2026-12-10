@@ -2,7 +2,7 @@
  * Expose a read-only code viewer with configurable display and language analysis.
  *
  * @author Takuto Yanagida
- * @version 2026-12-04
+ * @version 2026-12-10
  */
 
 import { selectAll } from '@codemirror/commands';
@@ -17,6 +17,8 @@ import { refreshIndentRulers } from './extensions/indent-rulers/index.js';
 import { refreshStructure } from './extensions/structure-view/index.js';
 import { javaDisplayExtensions } from './lang/java/display.js';
 import { javascriptDisplayExtensions } from './lang/js/display.js';
+
+export { configureAnalysis, resetAnalysisConfiguration } from './analyzer.js';
 
 const LANGUAGES = {
 	java      : javaDisplayExtensions,
@@ -54,7 +56,14 @@ function displayExtensions(codeLanguage, settings) {
 	];
 }
 
-export async function createViewer(container, { value: val = '', codeLanguage = 'javascript', javaAnalysis, signal, ...options } = {}) {
+export async function createViewer(container, options = {}) {
+	if (!options || typeof options !== 'object' || Array.isArray(options)) {
+		throw new TypeError('options must be an object');
+	}
+	if (Object.hasOwn(options, 'javaAnalysis')) {
+		throw new TypeError('javaAnalysis is no longer supported; use configureAnalysis()');
+	}
+	const { value: val = '', codeLanguage = 'javascript', signal, ...settingsOptions } = options;
 	signal?.throwIfAborted();
 	const targetDocument = container?.ownerDocument;
 	const hostWindow = targetDocument?.defaultView;
@@ -67,7 +76,7 @@ export async function createViewer(container, { value: val = '', codeLanguage = 
 	}
 	if (typeof val !== 'string') throw new TypeError('Viewer source must be a string');
 
-	let settings = { ...DEFAULT_SETTINGS, ...options };
+	let settings = { ...DEFAULT_SETTINGS, ...settingsOptions };
 	const display     = new Compartment();
 	const extensions  = displayExtensions(codeLanguage, settings);
 	const root        = targetDocument.createElement('div');
@@ -141,9 +150,7 @@ export async function createViewer(container, { value: val = '', codeLanguage = 
 		if (hostWindow !== globalThis.window) hostWindow.addEventListener('pagehide', onPageHide);
 		colorScheme.set(view, settings.colorScheme);
 		if (codeLanguage !== null) {
-			const readyAnalyzer = await createAnalyzer({
-				...(codeLanguage === 'java' ? javaAnalysis : {}), codeLanguage, signal: initialization.signal,
-			});
+			const readyAnalyzer = await createAnalyzer({ codeLanguage, signal: initialization.signal });
 			if (destroyed) readyAnalyzer.destroy();
 			initialization.signal.throwIfAborted();
 			analyzer = readyAnalyzer;

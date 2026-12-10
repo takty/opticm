@@ -2,7 +2,7 @@
  * Connect Java syntax, analysis, diagnostics, and optional editing services.
  *
  * @author Takuto Yanagida
- * @version 2026-11-28
+ * @version 2026-12-10
  */
 
 import { javaLanguage as javaSyntax } from '@codemirror/lang-java';
@@ -18,8 +18,8 @@ export const javaLanguage = {
 	extensions              : javaDisplayExtensions,
 	closeBrackets           : closeBracketsFor(javaSyntax),
 
-	createAnalysisClient(options) {
-		return createAnalysisClient('java', options);
+	createAnalysisClient() {
+		return createAnalysisClient('java');
 	},
 	diagnostics(text, locale, _options, client) {
 		return client.request(text, undefined, locale);

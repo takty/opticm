@@ -7,9 +7,12 @@ change at runtime.
 
 ## Ownership
 
-- `index.js` owns editor lifecycle, document versions, worker scheduling, and
+- `index.js` owns editor lifecycle, document versions, request scheduling, and
   rejection of stale asynchronous results. Public analysis snapshots retain
   their existing shape.
+- `analysis-worker-manager.js` owns worker configuration and lifecycle, sharing
+  one worker per language. Each editor, viewer, or analyzer receives an
+  independent logical client whose disposal does not affect other consumers.
 - A language module owns its parser, diagnostics, completion, formatting, and
   worker-side analysis from parser-specific trees to common analysis data.
 - JavaScript and Java use the same module layout. `index.js` connects the
@@ -50,7 +53,7 @@ and no completion or formatting result; it creates no worker.
 | `supportsFunctionSections` | Whether the language can provide function or method section data |
 | `supportsBracketMatching` | Whether the language supports the shared bracket-matching display |
 | `closeBrackets(closeBraces)` | Returns the automatic closing extensions, with optional curly braces |
-| `createAnalysisClient()` | Returns `{ ready, request(text, version), destroy() }`. A worker snapshot includes internal `commonAnalysis`. Plain text resolves to null. |
+| `createAnalysisClient()` | Returns an independent logical client with `{ ready, request(text, version), destroy() }`. Language worker instances are shared by the analysis manager. A worker snapshot includes internal `commonAnalysis`. Plain text resolves to null. |
 | `diagnostics(text, locale, options, client)` | Returns diagnostics synchronously or as a promise. Each item has `message`, `severity` (error or warning), and `from` and `to` as zero-based line and UTF-16 column positions. The client lets Java request diagnostics from its analysis worker independently of structural analysis. |
 | `completionTrigger(key)` | Optional function that returns `null` or `{ delay, allowShort }` |
 | `createCompletionSession()` | Optional factory for per-editor completion and hint state |

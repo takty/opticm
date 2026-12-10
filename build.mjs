@@ -48,6 +48,16 @@ const codeMirrorHostWindow = {
 	},
 };
 
+const sharedAnalysisManager = {
+	name: 'shared-analysis-manager',
+	setup(build) {
+		build.onResolve({ filter: /(?:^|[/\\])analysis-worker-manager\.js$/ }, () => ({
+			path: './analysis-worker-manager.js',
+			external: true,
+		}));
+	},
+};
+
 async function buildLibraries() {
 	// Wrap the upstream browser builds in lexical scopes; no globals are installed on window.
 	const wrap = (code, result = '') => `(function(module,exports,define,globalThis,require){\n${code}\n${result}\n}).call(scope,undefined,undefined,undefined,scope,undefined);\n`;
@@ -104,7 +114,7 @@ async function buildJavaScript() {
 		platform     : 'browser',
 		target       : 'es2022',
 		legalComments: 'inline',
-		plugins      : [codeMirrorHostWindow],
+		plugins      : [codeMirrorHostWindow, sharedAnalysisManager],
 	});
 	await bundle({
 		entryPoints: {
@@ -128,6 +138,10 @@ async function buildJavaScript() {
 		plugins: [{
 			name: 'shared-analysis-entry',
 			setup(build) {
+				build.onResolve({ filter: /(?:^|[/\\])analysis-worker-manager\.js$/ }, () => ({
+					path: './analysis-worker-manager.js',
+					external: true,
+				}));
 				build.onResolve({ filter: /(?:^|[/\\])analysis[/\\]common-analysis\.js$/ }, args =>
 					args.kind === 'entry-point' ? null : { path: 'opticm/analysis', external: true });
 				const displayImports = {
@@ -147,6 +161,15 @@ async function buildJavaScript() {
 		format: 'esm',
 		platform: 'browser',
 		target: 'es2022',
+		legalComments: 'inline',
+	});
+	await bundle({
+		entryPoints : [join(stageRoot, 'analysis-worker-manager.js')],
+		outfile     : join(out, 'analysis-worker-manager.js'),
+		bundle      : true,
+		format      : 'esm',
+		platform    : 'browser',
+		target      : 'es2022',
 		legalComments: 'inline',
 	});
 	await writeFileIfChanged(join(out, 'gutter-line-selection.js'), "export * from './easy-line-selection.js';\n");

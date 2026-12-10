@@ -27,6 +27,22 @@ export async function serveBrowserFixtures() {
 				format     : 'esm',
 				platform   : 'browser',
 			}),
+			build({
+				entryPoints: [resolve(root, 'dist/analyzer.js')],
+				outfile    : resolve(fixtures, 'test/analyzer-entry.js'),
+				bundle     : true,
+				format     : 'esm',
+				platform   : 'browser',
+				plugins    : [{
+					name: 'shared-analysis-manager',
+					setup(build) {
+						build.onResolve({ filter: /analysis-worker-manager\.js$/ }, () => ({
+							path: '../dist/analysis-worker-manager.js',
+							external: true,
+						}));
+					},
+				}],
+			}),
 			cp(resolve(root, 'dist'), resolve(fixtures, 'dist'), { recursive: true }),
 			cp(resolve(root, 'docs'), resolve(fixtures, 'docs'), { recursive: true }),
 			cp(resolve(root, 'dist/analysis-worker-java.min.js'), resolve(fixtures, 'test/analysis-worker-java.min.js')),

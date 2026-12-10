@@ -61,8 +61,12 @@ try {
 	});
 	let id = 0;
 	const pending = new Map();
+	const runtimeExceptions = [];
 	socket.onmessage = ({ data }) => {
 		const result = JSON.parse(data);
+		if (result.method === 'Runtime.exceptionThrown') {
+			runtimeExceptions.push(result.params.exceptionDetails?.exception?.description || result.params.exceptionDetails?.text);
+		}
 		const p = pending.get(result.id);
 		if (p) {
 			pending.delete(result.id);
@@ -226,6 +230,7 @@ try {
 	console.log('Demo and custom-font editors wait for their fonts and align rulers.');
 	const { targetId } = await send('Target.createTarget', { url: `http://127.0.0.1:${port}/test/browser.html` });
 	const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+	await send('Runtime.enable', {}, sessionId);
 	let result;
 	for (let i = 0; i < 100; i++) {
 		const value = await send('Runtime.evaluate', { expression: 'window.testResult', returnByValue: true }, sessionId);
@@ -235,7 +240,7 @@ try {
 	}
 	if (!result) {
 		const debug = await send('Runtime.evaluate', { expression: 'document.body.innerText', returnByValue: true }, sessionId);
-		throw new Error('Browser tests timed out: ' + JSON.stringify(debug));
+		throw new Error('Browser tests timed out: ' + JSON.stringify({ debug, runtimeExceptions }));
 	}
 	result.browser = await send('Browser.getVersion');
 	await writeFile(resolve(here, `${name}-result.json`), JSON.stringify(result, null, 2) + '\n');
