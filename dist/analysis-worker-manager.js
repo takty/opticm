@@ -194,7 +194,8 @@ function startGeneration(entry) {
     worker: null,
     client: null,
     objectURLs: [],
-    closed: false
+    closed: false,
+    initialized: false
   };
   entry.generation = generation;
   try {
@@ -208,6 +209,7 @@ function startGeneration(entry) {
         throw new Error("Analysis worker generation is no longer available");
       }
       releaseObjectURLs(generation);
+      generation.initialized = true;
     }, (error) => {
       clearGeneration(entry, generation, error, false);
       throw error;
@@ -264,6 +266,13 @@ function createLogicalClient(entry) {
         current = entry.generation ?? startGeneration(entry);
       } catch (error) {
         return Promise.reject(error);
+      }
+      if (current.initialized) {
+        if (client.destroyed) return Promise.reject(new Error("Analysis client destroyed"));
+        if (entry.generation !== current || current.closed) {
+          return Promise.reject(new Error("Analysis worker is unavailable"));
+        }
+        return current.client.request(text, version, diagnosticLocale, client);
       }
       return Promise.race([current.ready, cancelled]).then(() => {
         if (client.destroyed) throw new Error("Analysis client destroyed");

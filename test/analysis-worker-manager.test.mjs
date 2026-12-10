@@ -93,6 +93,53 @@ test('configuration is lazy, shared, and blocks replacement while clients are al
 	}
 });
 
+test('initialized repeated requests avoid cancellation races and shared initialization sends only valid requests', async () => {
+	const mock = installWorkerMock({ autoReady: false });
+	const clients = [];
+	try {
+		const first = createSharedAnalysisClient('javascript');
+		const second = createSharedAnalysisClient('javascript');
+		clients.push(first, second);
+
+		const firstRequest = first.request('before-ready-a', 1);
+		const secondRequest = second.request('before-ready-b', 1);
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(mock.workers[0].messages.length, 0);
+
+		mock.workers[0].deliver({ ready: true });
+		await Promise.all([first.ready, second.ready]);
+		const firstMessage = mock.workers[0].messages[0];
+		const secondMessage = mock.workers[0].messages[1];
+		mock.workers[0].deliver({ id: firstMessage.id, result: { text: 'before-ready-a' } });
+		mock.workers[0].deliver({ id: secondMessage.id, result: { text: 'before-ready-b' } });
+		assert.deepEqual(await firstRequest, { text: 'before-ready-a' });
+		assert.deepEqual(await secondRequest, { text: 'before-ready-b' });
+
+		const originalRace = Promise.race;
+		let cancellationRaces = 0;
+		Promise.race = function (promises) {
+			cancellationRaces++;
+			return originalRace(promises);
+		};
+		try {
+			for (let i = 0; i < 1000; i++) {
+				const request = first.request(`value-${i}`, i);
+				await new Promise(resolve => setImmediate(resolve));
+				const message = mock.workers[0].messages.at(-1);
+				mock.workers[0].deliver({ id: message.id, result: { text: `value-${i}`, version: i } });
+				assert.deepEqual(await request, { text: `value-${i}`, version: i });
+			}
+		} finally {
+			Promise.race = originalRace;
+		}
+		assert.equal(cancellationRaces, 0);
+	} finally {
+		for (const client of clients) client.destroy();
+		resetAnalysisConfiguration('javascript');
+		mock.restore();
+	}
+});
+
 test('Java initialization is shared and embedded resources are copied and revoked after readiness', async () => {
 	const mock = installWorkerMock({ autoReady: false });
 	const originalCreate = URL.createObjectURL;

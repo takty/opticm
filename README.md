@@ -174,16 +174,20 @@ host to override the background. The default follows the inherited
 
 `getValue()` returns the displayed text. `setValue(text)` displays the new
 text immediately and resolves after analysis. `refresh()` requests a layout
-measurement, for example after revealing a hidden container. `destroy()`
-removes the viewer and terminates its analysis worker.
+measurement, for example after revealing a hidden container. Destroying a
+Viewer removes its view and releases its use of the shared analysis worker.
+The worker is terminated only when the last consumer of that language is
+released.
 
 Mount each Viewer in its own container. Display settings, line highlights,
 and analysis requests are scoped to the instance. Call `destroy()` when
 removing a Viewer, including when a source update is still in progress.
 
 `createViewer(container, { signal })` accepts an `AbortSignal` for initialization.
-Aborting before it resolves rejects with the signal's reason and removes the
-Viewer and its Worker. After it resolves, use `destroy()` to remove the Viewer.
+Aborting before it resolves rejects with the signal's reason and removes that
+Viewer and releases its analysis client without interrupting other consumers
+of the shared worker. The worker is terminated if no consumers remain. After
+it resolves, use `destroy()` to remove the Viewer.
 
 Set `autoHeight: true` to size the Viewer to the code, including wrapped lines.
 It is available at creation and through `setSettings({ autoHeight: true })`.

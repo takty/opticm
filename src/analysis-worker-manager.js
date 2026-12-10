@@ -2,7 +2,7 @@
  * Share language analysis workers across independent consumers.
  *
  * @author Takuto Yanagida
- * @version 2026-12-10
+ * @version 2026-12-11
  */
 
 import { AnalysisClient } from './analysis-client.js';
@@ -112,10 +112,10 @@ function releaseObjectURLs(generation) {
 }
 
 function resolveResources(entry, generation) {
-	const options = configs.get(entry.codeLanguage) || {};
-	const java = entry.codeLanguage === 'java';
+	const options      = configs.get(entry.codeLanguage) || {};
+	const java         = entry.codeLanguage === 'java';
 	const workerSource = options.workerSource;
-	const workerURL = workerSource === undefined
+	const workerURL    = workerSource === undefined
 		? options.workerURL ?? new URL(java ? './analysis-worker-java.min.js' : './analysis-worker.min.js', import.meta.url)
 		: makeObjectURL(new Blob([workerSource], { type: 'text/javascript' }), generation);
 
@@ -145,11 +145,12 @@ function startGeneration(entry) {
 	if (entry.generation) return entry.generation;
 
 	const generation = {
-		id: ++entry.nextGeneration,
-		worker: null,
-		client: null,
-		objectURLs: [],
-		closed: false,
+		id         : ++entry.nextGeneration,
+		worker     : null,
+		client     : null,
+		objectURLs : [],
+		closed     : false,
+		initialized: false,
 	};
 	entry.generation = generation;
 	try {
@@ -163,6 +164,7 @@ function startGeneration(entry) {
 				throw new Error('Analysis worker generation is no longer available');
 			}
 			releaseObjectURLs(generation);
+			generation.initialized = true;
 		}, error => {
 			clearGeneration(entry, generation, error, false);
 			throw error;
@@ -220,6 +222,13 @@ function createLogicalClient(entry) {
 				current = entry.generation ?? startGeneration(entry);
 			} catch (error) {
 				return Promise.reject(error);
+			}
+			if (current.initialized) {
+				if (client.destroyed) return Promise.reject(new Error('Analysis client destroyed'));
+				if (entry.generation !== current || current.closed) {
+					return Promise.reject(new Error('Analysis worker is unavailable'));
+				}
+				return current.client.request(text, version, diagnosticLocale, client);
 			}
 			return Promise.race([current.ready, cancelled]).then(() => {
 				if (client.destroyed) throw new Error('Analysis client destroyed');
