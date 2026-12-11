@@ -469,3 +469,188 @@ test('Java analysis retains bounded partial data for incomplete source', () => {
 		tree.delete();
 	}
 });
+
+test('Java recovers structure and sections around invalid placeholder lines', () => {
+	const source = `class Person {
+	┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+	┃ ここにインスタンス変数 x4 を宣言
+	┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+	// コンストラクタ
+	Person(String name, double height, double weight, int age) {
+		┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+		┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+	}
+
+	┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+	┃ ここにインスタンスメソッド x4 を宣言
+	┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+}`;
+	for (const [text, section] of [[source, 6], ['// 😀\r\n' + source.replaceAll('\n', '\r\n'), 7]]) {
+		const tree = parser.parse(text);
+		try {
+			const before = analyzeJava(text, tree.rootNode);
+			const diagnostics = diagnoseJava(tree.rootNode, 'en', parser, text);
+			const result = analyzeJava(text, tree.rootNode, parser);
+			const start = text.indexOf('Person(String');
+			const end = text.indexOf('\t}', start) + '\t}'.length;
+			assert.equal(result.success, false);
+			assert.equal(result.commonAnalysis.complete, false);
+			assert.deepEqual(result.commonAnalysis.structures.filter(item => item.kind === 'function'), [
+				{ kind: 'function', from: start, to: end, branches: [] },
+			]);
+			assert.deepEqual(result.sectionStarts, [section]);
+			assert.deepEqual(result.commonAnalysis.sections, [{ kind: 'function', from: start - 1 }]);
+			assert.deepEqual(result.commonAnalysis.syntax, before.commonAnalysis.syntax);
+			assert.deepEqual(result.commonAnalysis.declarations, before.commonAnalysis.declarations);
+			assert.deepEqual(result.commonAnalysis.references, before.commonAnalysis.references);
+			assert.deepEqual(diagnoseJava(tree.rootNode, 'en', parser, text), diagnostics);
+			assert.ok(diagnostics.length);
+		} finally {
+			tree.delete();
+		}
+	}
+});
+
+test('Java recovery preserves valid Unicode and unambiguous structures on mixed lines', () => {
+	const source = 'class 日本語 {\r\n' +
+		' String text = "┏😀┃"; // ┗\r\n' +
+		' ┃ void 処理() { if (true) {} }\r\n' +
+		' void other() { int value = ; while (true) {} }\r\n' +
+		'}';
+	const tree = parser.parse(source);
+	try {
+		const result = analyzeJava(source, tree.rootNode, parser);
+		assert.equal(result.success, false);
+		const structures = result.commonAnalysis.structures;
+		for (const text of ['void 処理() { if (true) {} }', 'void other() { int value = ; while (true) {} }',
+			'if (true) {}', 'while (true) {}']) {
+			assert.ok(structures.some(item => source.slice(item.from, item.to) === text), text);
+		}
+		assert.equal(source.slice(result.commonAnalysis.sections[0].from).startsWith(' ┃ void'), true);
+		assert.ok(result.commonAnalysis.syntax.some(item => source.slice(item.from, item.to) === '"┏😀┃"'));
+	} finally {
+		tree.delete();
+	}
+});
+
+test('Java hides an unreliable declaration header but retains unrelated structures', () => {
+	const source = 'class Person {\n' +
+		' ┃ 名前 を宣言\n' +
+		' Person(int x, ) {\n' +
+		' }\n' +
+		' void other() { if (true) {} }\n' +
+		'}';
+	const tree = parser.parse(source);
+	try {
+		const result = analyzeJava(source, tree.rootNode, parser);
+		assert.ok(!result.commonAnalysis.structures.some(item =>
+			item.kind === 'function' && source.slice(item.from, item.to).includes('Person(int')));
+		assert.deepEqual(result.commonAnalysis.structures.filter(item => item.kind === 'function')
+			.map(item => source.slice(item.from, item.to)), ['void other() { if (true) {} }']);
+		assert.deepEqual(result.commonAnalysis.sections.map(item => source.slice(item.from).split('\n')[0]), [
+			' void other() { if (true) {} }',
+		]);
+	} finally {
+		tree.delete();
+	}
+});
+
+test('Java does not infer a constructor from an ambiguous isolated error line', () => {
+	const source = 'class Person {\n ┃ Widget stray\n Person() {}\n void other() {}\n}';
+	const tree = parser.parse(source);
+	try {
+		const result = analyzeJava(source, tree.rootNode, parser);
+		assert.deepEqual(result.commonAnalysis.structures.filter(item => item.kind === 'function')
+			.map(item => source.slice(item.from, item.to)), ['void other() {}']);
+		assert.deepEqual(result.sectionStarts, [3]);
+	} finally {
+		tree.delete();
+	}
+});
+
+test('Java recovers an ordinary method after invalid placeholder lines', () => {
+	const declaration = 'String run() { return null; }';
+	const source = `class Example {
+ ┏━━━━━━
+ ┃ 名前 そのほか
+ ┗━━━━━━
+ ${declaration}
+}`;
+	const tree = parser.parse(source);
+	try {
+		const result = analyzeJava(source, tree.rootNode, parser);
+		assert.deepEqual(result.commonAnalysis.structures.filter(item => item.kind === 'function')
+			.map(item => source.slice(item.from, item.to)), [declaration]);
+		assert.deepEqual(result.sectionStarts, [4]);
+	} finally {
+		tree.delete();
+	}
+});
+
+test('Java recovery retains independent control structures and source offsets', () => {
+	const source = [
+		'// 😀',
+		'class Example {',
+		' ┏━━━━━━━━',
+		' ┃ 説明',
+		' ┗━━━━━━━━',
+		' void run(int x) {',
+		'  if (x > 0) { x--; } else if (x < 0) { x++; }',
+		'  for (int i = 0; i < x; i++) {}',
+		'  while (x > 0) { x--; }',
+		'  try { x++; } catch (Exception e) { x--; }',
+		'  int n = switch (x) { default -> 0; };',
+		'  Runnable task = () -> { };',
+		' }',
+		'}',
+	].join('\r\n');
+	const tree = parser.parse(source);
+	try {
+		const result = analyzeJava(source, tree.rootNode, parser);
+		assert.equal(result.success, false);
+		for (const text of [
+			'void run(int x) {',
+			'if (x > 0)',
+			'for (int i = 0;',
+			'while (x > 0)',
+			'try { x++; }',
+			'int n = switch (x)',
+			'() -> { }',
+		]) {
+			const start = source.indexOf(text);
+			assert.ok(result.commonAnalysis.structures.some(item => item.from === start), text);
+		}
+		const branch = result.commonAnalysis.structures.find(item => item.kind === 'branch');
+		assert.deepEqual(branch.branches, [source.indexOf('if (x < 0)')]);
+		const exception = result.commonAnalysis.structures.find(item => item.kind === 'exception');
+		assert.deepEqual(exception.branches, [source.indexOf('catch')]);
+	} finally {
+		tree.delete();
+	}
+});
+
+test('Java recovery preserves valid declarations and suppresses missing closing boundaries', () => {
+	for (const source of [
+		'class Person {\n @Deprecated\n public\n Person(int x) {}\n int Person() { return 1; }\n}',
+		'class 日本語 { String text = "┏😀┃"; void 処理() {} }',
+	]) {
+		const tree = parser.parse(source);
+		try {
+			assert.equal(tree.rootNode.hasError, false);
+			assert.deepEqual(analyzeJava(source, tree.rootNode, parser), analyzeJava(source, tree.rootNode));
+		} finally {
+			tree.delete();
+		}
+	}
+
+	const source = 'class Person {\n ┃ 名前 を宣言\n Person(int x) {\n';
+	const tree = parser.parse(source);
+	try {
+		const result = analyzeJava(source, tree.rootNode, parser);
+		assert.ok(!result.commonAnalysis.structures.some(item => item.kind === 'function'));
+		assert.deepEqual(result.commonAnalysis.sections, []);
+	} finally {
+		tree.delete();
+	}
+});

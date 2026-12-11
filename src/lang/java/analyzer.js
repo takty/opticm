@@ -149,7 +149,7 @@ const SWITCH_NODES = new Set(['switch_statement', 'switch_expression']);
 const LOOP_NODES   = new Set(['enhanced_for_statement', 'for_statement']);
 const LOOP2_NODES  = new Set(['do_statement', 'while_statement']);
 
-export function analyzeJava(source, rootNode) {
+export function analyzeJava(source, rootNode, parser) {
 	const access = createSourceAccess(source, rootNode);
 	const context = {
 		...access,
@@ -158,11 +158,151 @@ export function analyzeJava(source, rootNode) {
 		references      : [],
 		sectionStarts   : new Set(),
 		structures      : [],
+		structureNodes  : [],
 		declarations    : [],
 		lineStarts      : collectLineStarts(source),
 	};
 	visitJavaNode(context, rootNode);
+	if (parser && rootNode.hasError) recoverStructures(source, rootNode, parser, context);
 	return createJavaResult(context, source.length, !rootNode.hasError);
+}
+
+function recoverStructures(source, rootNode, parser, context) {
+	const masked = maskErrorLines(source, rootNode, context);
+	let tree;
+	try {
+		let recovered;
+		if (masked !== source) {
+			tree = parser.parse(masked);
+			const candidate = {
+				...createSourceAccess(masked, tree.rootNode),
+				lineStarts    : context.lineStarts,
+				sectionStarts : new Set(),
+				structures    : [],
+				structureNodes: [],
+			};
+			visitStructures(candidate, tree.rootNode);
+			recovered = candidate;
+		}
+
+		const candidates = new Map();
+		if (recovered) {
+			for (let i = 0; i < recovered.structures.length; i++) {
+				const item = recovered.structures[i];
+				const info = structureInfo(recovered, recovered.structureNodes[i]);
+				const key = structureKey(item, info);
+				if (!key || info.uncertain) continue;
+				if (!candidates.has(key)) candidates.set(key, []);
+				candidates.get(key).push({ item, info });
+			}
+		}
+		const structures = [];
+		for (let i = 0; i < context.structures.length; i++) {
+			const original = context.structures[i];
+			const info = structureInfo(context, context.structureNodes[i]);
+			if (!info.uncertain) {
+				structures.push(original);
+				continue;
+			}
+			const key = structureKey(original, info);
+			if (!key || !recovered) continue;
+
+			const matches = (candidates.get(key) ?? []).filter(({ item, info: next }) =>
+				item.from >= original.from && item.from <= next.anchor.from &&
+				source.slice(original.from, item.from) !== masked.slice(original.from, item.from) &&
+				source.slice(item.from, next.body.from) === masked.slice(item.from, next.body.from) &&
+				original.branches.length === item.branches.length &&
+				original.branches.every((branch, branchIndex) => branch === item.branches[branchIndex]));
+			if (matches.length === 1) structures.push(matches[0].item);
+		}
+		context.structures = structures;
+		context.sectionStarts = new Set(structures.filter(item => item.kind === 'function')
+			.map(item => lineAt(context.lineStarts, item.from)));
+	} finally {
+		tree?.delete();
+	}
+}
+
+function structureKey(item, info) {
+	if (!info.anchor || !info.body ||
+		![info.anchor.from, info.anchor.to, info.body.from, info.body.to].every(Number.isInteger)) return null;
+	return `${item.kind}:${item.to}:${info.anchor.from}:${info.anchor.to}:${info.body.from}:${info.body.to}`;
+}
+
+function maskErrorLines(source, rootNode, context) {
+	const errors = [];
+	const collect = node => {
+		if (node.type.includes('comment') || LITERALS.has(node.type)) return;
+		if (node.isError) {
+			const from = context.toOffset(node.startIndex), to = context.toOffset(node.endIndex);
+			if (from !== undefined && to !== undefined && from < to) errors.push({ from, to });
+			return;
+		}
+		for (const child of node.children) collect(child);
+	};
+	collect(rootNode);
+
+	// Only mask error-led lines that contain no recognizable Java syntax boundaries.
+	const lines = [];
+	let errorIndex = 0;
+	for (const [lineNumber, from] of context.lineStarts.entries()) {
+		const newline = source.indexOf('\n', from);
+		let to = newline === -1 ? source.length : newline;
+		if (source[to - 1] === '\r') to--;
+		const line = source.slice(from, to);
+		const first = line.search(/\S/u);
+		if (first < 0) continue;
+		const offset = from + first;
+		while (errorIndex < errors.length && errors[errorIndex].to <= offset) errorIndex++;
+		const error = errors[errorIndex];
+		const character = String.fromCodePoint(source.codePointAt(offset));
+		const words = [...line.matchAll(/[\p{ID_Start}_$][\p{ID_Continue}$]*/gu)];
+		if (!error || error.from > offset || character.codePointAt(0) < 128 ||
+			/[\p{ID_Continue}\p{Sc}$]/u.test(character) ||
+			/[()[\]{};'"`\\/@=:+*?<>!&|.,%\-]/.test(line) ||
+			words.some(match => KEYWORDS.has(match[0]))) {
+			continue;
+		}
+		lines.push({ from, to, lineNumber, hasWords: words.length > 0 });
+	}
+	if (!lines.length) return source;
+	const chars = source.split('');
+	for (let i = 0; i < lines.length;) {
+		let end = i + 1;
+		while (end < lines.length && lines[end].lineNumber === lines[end - 1].lineNumber + 1) end++;
+		// Isolated identifiers may be part of a declaration with a damaged header.
+		if (lines.slice(i, end).some(line => !line.hasWords)) {
+			for (const { from, to } of lines.slice(i, end)) chars.fill(' ', from, to);
+		}
+		i = end;
+	}
+	return chars.join('');
+}
+
+function visitStructures(context, node) {
+	if (node.isError || node.isMissing || node.type.includes('comment') || LITERALS.has(node.type)) return;
+	addStructure(context, node);
+	for (const child of node.children) visitStructures(context, child);
+}
+
+function structureInfo(context, node) {
+	const body = node.childForFieldName('body') ?? node.childForFieldName('consequence');
+	const name = node.childForFieldName('name');
+	const anchor = name ?? (node.type === 'lambda_expression'
+		? node.childForFieldName('parameters')
+		: node.children.find(child => ['if', 'switch', 'for', 'while', 'do', 'try'].includes(child.type)));
+	const position = item => item && ({
+		from: context.toOffset(item.startIndex),
+		to  : context.toOffset(item.endIndex),
+	});
+	const header = body ? node.children.filter(child => child.endIndex <= body.startIndex) : node.children;
+	let uncertain = header.some(child => child.isError || child.isMissing || child.hasError);
+	if (body && ['block', 'constructor_body', 'class_body', 'interface_body', 'enum_body', 'switch_block'].includes(body.type)) {
+		const opening = body.children.find(child => child.type === '{');
+		const closing = body.children.find(child => child.type === '}');
+		if (!opening || opening.isMissing || !closing || closing.isMissing) uncertain = true;
+	}
+	return { anchor: position(anchor), body: position(body), uncertain };
 }
 
 function createSourceAccess(source, rootNode) {
@@ -209,12 +349,13 @@ function addSyntax(context, node, kind) {
 	if (from !== undefined && to !== undefined) syntaxHighlights.push({ from, to, kind });
 }
 
-function addStructureRange(context, node, kind, bras = []) {
-	const { toOffset, structures } = context;
+function addStructureRange(context, node, kind, bras = [], origin = node) {
+	const { toOffset, structures, structureNodes } = context;
 	const from = toOffset(node.startIndex), to = toOffset(node.endIndex);
 	if (from === undefined || to === undefined || to <= from) return;
 
 	structures.push({ kind, from, to, branches: bras.filter(Number.isInteger) });
+	structureNodes.push(origin);
 }
 
 function addVariableDeclaration(context, node) {
@@ -300,7 +441,7 @@ function addStructure(context, node) {
 		addStructureRange(context, {
 			startIndex: switchStructureStart(node).startIndex,
 			endIndex  : node.endIndex,
-		}, 'branch2');
+		}, 'branch2', [], node);
 	} else if (LOOP_NODES.has(node.type)) {
 		addStructureRange(context, node, 'loop');
 	} else if (LOOP2_NODES.has(node.type)) {

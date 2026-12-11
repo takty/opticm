@@ -1746,6 +1746,67 @@ try {
 		javaEditor.setSettings({ diagnostics: false });
 		assert(!javaRoot.querySelector('.cm-syntax-invalid, .cm-lintRange-error, .cm-lint-marker-error'),
 			'Java shows no error marks when diagnostics are disabled');
+
+		const placeholderSource = `class Person {
+	┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+	┃ ここにインスタンス変数 x4 を宣言
+	┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+	// コンストラクタ
+	Person(String name, double height, double weight, int age) {
+		┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+		┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+	}
+
+	┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+	┃ ここにインスタンスメソッド x4 を宣言
+	┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+}`;
+		javaRoot.style.setProperty('--opticm-structure-class-fill', 'transparent');
+		javaRoot.style.setProperty('--opticm-structure-function-fill', 'rgb(255, 0, 255)');
+		try {
+			javaEditor.setSettings({
+				diagnostics: true, structureHighlight: true, declarationHighlight: false,
+				referenceHighlight: false, functionLineNumbers: true,
+			});
+			javaEditor.loadDocument(placeholderSource);
+			const placeholder = await javaEditor.analyzeNow();
+			const start = placeholderSource.indexOf('Person(String');
+			const end = placeholderSource.indexOf('\n\t}', start) + '\n\t}'.length;
+			const functions = placeholder.structures.filter(item => item.kind === 'function');
+			assert(!placeholder.complete && functions.length === 1 && functions[0].from === start &&
+				functions[0].to === end && placeholder.sections.length === 1 &&
+				placeholder.sections[0].from === start - 1 && javaEditor.getValue() === placeholderSource,
+			'Java recovers the constructor structure without modifying invalid source');
+
+			const colorOnLine = lineNumber => {
+				const canvas = javaRoot.querySelector('.code-structure-view');
+				const line = javaRoot.querySelectorAll('.cm-content .cm-line')[lineNumber];
+				if (!canvas?.width || !line) return false;
+				const canvasRect = canvas.getBoundingClientRect();
+				const lineRect = line.getBoundingClientRect();
+				const top = Math.max(0, Math.floor((lineRect.top - canvasRect.top) * devicePixelRatio));
+				const bottom = Math.min(canvas.height, Math.ceil((lineRect.bottom - canvasRect.top) * devicePixelRatio));
+				if (top >= bottom) return false;
+				const pixels = canvas.getContext('2d').getImageData(0, top, canvas.width, bottom - top).data;
+				for (let i = 0; i < pixels.length; i += 4) {
+					if (pixels[i] > 200 && pixels[i + 1] < 50 && pixels[i + 2] > 200 && pixels[i + 3] > 0) return true;
+				}
+				return false;
+			};
+			javaEditor.refresh();
+			await waitFor(() => colorOnLine(6) && colorOnLine(9), 'recovered Java constructor was not painted');
+			assert(!colorOnLine(2), 'Java constructor is not painted over the invalid placeholder');
+			const functionNumber = javaRoot.querySelector('.cm-function-number');
+			const constructorLine = javaRoot.querySelectorAll('.cm-content .cm-line')[6];
+			assert(functionNumber && Math.abs(functionNumber.getBoundingClientRect().top -
+				constructorLine.getBoundingClientRect().top) < 1, 'Java function numbering starts at the recovered constructor');
+			await waitFor(() => javaRoot.querySelector('.cm-lintRange-error') &&
+				javaRoot.querySelector('.cm-lint-marker-error'), 'invalid Java placeholder diagnostics were lost');
+		} finally {
+			javaRoot.style.removeProperty('--opticm-structure-class-fill');
+			javaRoot.style.removeProperty('--opticm-structure-function-fill');
+		}
 	} finally {
 		javaEditor?.destroy();
 	}

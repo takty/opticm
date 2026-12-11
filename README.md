@@ -382,7 +382,9 @@ Positions are zero-based UTF-16 offsets into `text`. Ranges use `from`
 offset. `complete` indicates that parsing completed without a syntax error.
 An incomplete parse can still yield usable ranges. `syntaxComplete` indicates
 whether the snapshot contains a full syntax highlighting pass. JavaScript
-parsing uses script mode.
+parsing uses script mode. For incomplete Java, a separate structure-only
+analysis may mask invalid text to recover reliable ranges; ambiguous structures
+are omitted. Positions and diagnostics still refer to the original text.
 
 Use `complete` in place of the former `success` flag, `structures` for
 structural ranges, `syntax` for syntax highlights, and `sections` for section

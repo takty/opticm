@@ -24,7 +24,7 @@ self.onmessage = async ({ data: { type, treeSitterWasmURL, javaWasmURL } }) => {
 			try {
 				tree = parser.parse(text);
 				const result = diagnosticLocale === undefined
-					? { version, text, ...analyzeJava(text, tree.rootNode) }
+					? { version, text, ...analyzeJava(text, tree.rootNode, parser) }
 					: diagnoseJava(tree.rootNode, diagnosticLocale, parser, text);
 				self.postMessage({ id, result });
 			} catch (error) {
